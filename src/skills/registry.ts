@@ -56,6 +56,10 @@ export function listSkillModuleStatuses(): SkillModuleStatus[] {
   });
 }
 
+export function countImplementedSkillModules(): number {
+  return [...modules.values()].filter((module) => module.implemented).length;
+}
+
 function readyModules(): SkillModule[] {
   return [...modules.values()].filter((m) => statusOf(m).status === "ready");
 }

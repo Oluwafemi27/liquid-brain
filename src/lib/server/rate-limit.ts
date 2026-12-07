@@ -15,6 +15,49 @@ interface Bucket {
 
 const buckets = new Map<string, Bucket>();
 const MAX_KEYS = 20_000;
+const METRICS_WINDOW_MS = 60_000;
+
+function recordOverviewCounter(blocked: boolean, now: number): void {
+  void (async () => {
+    const kv = await getKv();
+    const bucket = Math.floor(now / METRICS_WINDOW_MS);
+    const ttl = Math.ceil((METRICS_WINDOW_MS * 2) / 1000);
+    await kv.incr(`overview:rate-limit:requests:${bucket}`, ttl);
+    if (blocked) await kv.incr(`overview:rate-limit:blocked:${bucket}`, ttl);
+  })().catch((error: unknown) => {
+    console.error("[rate-limit] failed to record overview counter", error);
+  });
+}
+
+function recordOverviewBlocked(now: number): void {
+  void (async () => {
+    const kv = await getKv();
+    const bucket = Math.floor(now / METRICS_WINDOW_MS);
+    await kv.incr(`overview:rate-limit:blocked:${bucket}`, 120);
+  })().catch((error: unknown) => {
+    console.error("[rate-limit] failed to record blocked overview counter", error);
+  });
+}
+
+export async function getRateLimitCounters(now = Date.now()): Promise<{
+  backend: "redis" | "memory";
+  requests: number;
+  blocked: number;
+  windowStartedAt: number;
+}> {
+  const kv = await getKv();
+  const bucket = Math.floor(now / METRICS_WINDOW_MS);
+  const [requests, blocked] = await Promise.all([
+    kv.get<number>(`overview:rate-limit:requests:${bucket}`),
+    kv.get<number>(`overview:rate-limit:blocked:${bucket}`),
+  ]);
+  return {
+    backend: kv.kind,
+    requests: requests ?? 0,
+    blocked: blocked ?? 0,
+    windowStartedAt: bucket * METRICS_WINDOW_MS,
+  };
+}
 
 function sweep(now: number, windowMs: number) {
   if (buckets.size < MAX_KEYS) return;
@@ -60,13 +103,16 @@ export function checkRateLimit(
 
   if (b.hits.length >= opts.limit) {
     const retryAfter = Math.max(1, Math.ceil((b.hits[0]! + opts.windowMs - now) / 1000));
+    recordOverviewCounter(true, now);
     return { ok: false, retryAfter, release: () => undefined };
   }
   if (opts.maxConcurrent && b.inFlight >= opts.maxConcurrent) {
+    recordOverviewCounter(true, now);
     return { ok: false, retryAfter: 2, release: () => undefined };
   }
   b.hits.push(now);
   b.inFlight += 1;
+  recordOverviewCounter(false, now);
   let released = false;
   return {
     ok: true,
@@ -106,6 +152,7 @@ export async function sharedRetryAfter(
   const bucket = Math.floor(now / cfg.windowMs);
   const count = await kv.incr(`rl:${key}:${bucket}`, Math.ceil(cfg.windowMs / 1000) + 1);
   if (count <= cfg.limit) return 0;
+  recordOverviewBlocked(now);
   return Math.max(1, Math.ceil(((bucket + 1) * cfg.windowMs - now) / 1000));
 }
 

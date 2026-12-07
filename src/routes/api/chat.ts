@@ -6,7 +6,6 @@ import {
   loadImageMedia,
   toChatAttachment,
 } from "@/lib/server/attachments";
-import { analyzeMedia } from "@/lib/server/vision";
 import {
   EntitlementError,
   HitLimitError,
@@ -27,6 +26,7 @@ import { NoModelConfiguredError, callAgent } from "@/lib/server/agent";
 import { HarnessExhaustedError, runWithHarness } from "@/lib/server/agent-harness";
 import { createDocument } from "@/lib/server/documents";
 import { resolveDefaultModelKey } from "@/lib/server/model-keys";
+import { pickVisionKey } from "@/lib/server/vision";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { getSurvey, surveyToContext, verifyAccessToken } from "@/lib/server/survey";
 import type {
@@ -36,6 +36,7 @@ import type {
   ChatMessage,
   ProposedAction,
 } from "@/lib/aduf-types";
+import type { MediaPart } from "@/lib/server/model-providers";
 
 const chatMessageShape = z.object({
   id: z.string(),
@@ -280,31 +281,7 @@ async function handleChat(
   const earlier = authedUser
     ? await loadAttachments(authedUser.id, earlierIds).catch(() => [])
     : [];
-  const images = loaded.filter((l) => l.row.kind === "image").slice(0, 4);
-
-  // A second, question-aware look at the actual pictures (the upload-time description is generic).
-  let imageNote: string | undefined;
-  const lookAtImages = async (): Promise<string> => {
-    if (imageNote !== undefined) return imageNote;
-    imageNote = "";
-    if (!authedUser || images.length === 0 || !message.trim()) return imageNote;
-    try {
-      const media = (
-        await Promise.all(images.map((i) => loadImageMedia(authedUser.id, i.row)))
-      ).filter((m): m is NonNullable<typeof m> => m !== null);
-      if (media.length > 0) {
-        imageNote = await analyzeMedia(
-          authedUser.id,
-          media,
-          `The person asked: "${message.slice(0, 1500)}"\nLook at the image(s) and report what is visible that helps answer this. Quote exact text and numbers. If the image does not show what was asked, say so plainly. Plain text, no preamble.`,
-        );
-      }
-    } catch (e) {
-      console.warn("[api/chat] image follow-up skipped", e instanceof Error ? e.message : e);
-    }
-    return imageNote;
-  };
-  const composeForAgent = async (): Promise<string> => {
+  const composeForAgent = (): string => {
     const parts: string[] = [];
     if (attachment)
       parts.push(
@@ -313,8 +290,6 @@ async function handleChat(
     if (earlier.length)
       parts.push(`[Files shared earlier in this chat]\n${buildAttachmentContext(earlier, 40_000)}`);
     if (loaded.length) parts.push(buildAttachmentContext(loaded));
-    const note = await lookAtImages();
-    if (note) parts.push(`[Closer look at the image(s) for this question]\n${note}`);
     parts.push(
       message.trim() ||
         "(The person attached files without a message. Briefly say what each file contains, then ask what they want done with it.)",
@@ -331,7 +306,8 @@ async function handleChat(
         : undefined,
   });
 
-  if (!(await resolveDefaultModelKey(userId ?? null))) {
+  const modelKey = await resolveDefaultModelKey(userId ?? null);
+  if (!modelKey) {
     const error = new NoModelConfiguredError();
     void logMessage(userId, sessionId, "aduf", error.message);
     return json({ reply: error.message, question: null, trace: [] });
@@ -340,7 +316,8 @@ async function handleChat(
   // These three are independent, so they are fetched at the same time, and none may hold the reply up
   // for long: a slow connector or database simply means that piece is left out of this answer.
   const t0 = Date.now();
-  const [surveyBase, appsContext, workspaceCtx, facts] = authedUser
+  const imageRows = [...loaded, ...earlier].filter((item) => item.row.kind === "image").slice(0, 4);
+  const [surveyBase, appsContext, workspaceCtx, facts, media, visionKey] = authedUser
     ? await Promise.all([
         withTimeout(getSurvey(authedUser.id), 3000, null).then((s) =>
           s ? surveyToContext(s) : undefined,
@@ -349,10 +326,27 @@ async function handleChat(
         withTimeout(workspaceContext(authedUser.id), 2500, undefined),
         // What ADUF actually knows right now, numbered so the answer can cite it. Kept 45 s per person.
         cachedFacts(authedUser.id),
+        Promise.all(imageRows.map((item) => loadImageMedia(authedUser.id, item.row))).then(
+          (items) => items.filter((item): item is MediaPart => item !== null),
+        ),
+        imageRows.length ? pickVisionKey(authedUser.id, modelKey) : Promise.resolve(null),
       ])
-    : [undefined, undefined, undefined, null];
+    : [undefined, undefined, undefined, null, [], null];
   const surveyContext =
     [surveyBase, appsContext, workspaceCtx].filter(Boolean).join("\n\n") || undefined;
+  const missingImageContent = imageRows.some((item) => !item.text);
+  if (missingImageContent && media.length === 0) {
+    const reply = "I couldn't load the image for this message. Please attach it again and retry.";
+    void logMessage(userId, sessionId, "aduf", reply);
+    return json({ reply, question: null, trace: [] });
+  }
+  if (media.length > 0 && !visionKey && missingImageContent) {
+    const reply =
+      "I can see the image is attached, but inspecting images needs a vision-capable AI key. Connect one in Settings, then try again.";
+    void logMessage(userId, sessionId, "aduf", reply);
+    return json({ reply, question: null, trace: [] });
+  }
+  const chatModelKey = media.length > 0 && visionKey ? visionKey : modelKey;
 
   try {
     const run = () =>
@@ -362,10 +356,11 @@ async function handleChat(
           callAgent(
             userId ?? null,
             history as ChatMessage[],
-            await composeForAgent(),
+            composeForAgent(),
             repairContext,
             surveyContext,
             facts?.text,
+            { media: visionKey ? media : [], modelKey: chatModelKey },
           ),
         { maxAttempts: 3 },
       );

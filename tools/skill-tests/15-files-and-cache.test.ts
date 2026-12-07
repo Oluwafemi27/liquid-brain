@@ -194,6 +194,39 @@ const pdf = (extra = "") =>
     s1.verdict === "clean" && s1.engines.join() === "built-in,ClamAV",
     "a clean file is scanned by the built-in checks and ClamAV",
   );
+  let startedEngines = 0;
+  let releaseEngines = () => {};
+  const engineGate = new Promise<void>((resolve) => {
+    releaseEngines = resolve;
+  });
+  const markEngineStarted = async () => {
+    startedEngines++;
+    if (startedEngines === 2) releaseEngines();
+    await engineGate;
+  };
+  const parallelScanPromise = scanFile("notes.txt", u8("hello"), {
+    env: { CLAMAV_HOST: "clamav", VIRUSTOTAL_API_KEY: "k" },
+    clamd: async () => {
+      await markEngineStarted();
+      return { infected: false };
+    },
+    virusTotal: async () => {
+      await markEngineStarted();
+      return { malicious: 0, known: true };
+    },
+  });
+  const bothStarted = await Promise.race([
+    engineGate.then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 250)),
+  ]);
+  releaseEngines();
+  const parallelScan = await parallelScanPromise;
+  ok(
+    bothStarted &&
+      parallelScan.verdict === "clean" &&
+      parallelScan.engines.join() === "built-in,ClamAV,VirusTotal",
+    "ClamAV and VirusTotal run concurrently while both results are required",
+  );
   const s2 = await scanFile("x.bin", u8("...EICAR-STANDARD...pad"), {
     env,
     clamd: async () => ({ infected: true, signature: "Win.Test.X" }),
@@ -256,9 +289,10 @@ const pdf = (extra = "") =>
     discardImmediately("video", 1, {}) &&
       discardImmediately("audio", 1, {}) &&
       discardImmediately("document", 9 * 1024 * 1024, {}) &&
+      !discardImmediately("image", 9 * 1024 * 1024, {}) &&
       !discardImmediately("document", 1024, {}) &&
       !discardImmediately("image", 2 * 1024 * 1024, {}),
-    "video, audio and big files are discarded right away; small documents and images wait for the 24h limit",
+    "video, audio and large non-image files are discarded immediately; images wait for the 24h limit",
   );
   const purged = await purgeExpiredFiles();
   ok(

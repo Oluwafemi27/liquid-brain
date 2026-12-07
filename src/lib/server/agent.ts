@@ -2,7 +2,12 @@ import "@tanstack/react-start/server-only";
 import { z } from "zod";
 import type { AgentTraceStep, ChatMessage, JsonValue } from "@/lib/aduf-types";
 import { billingContext } from "./billing";
-import { MODEL_PROVIDERS, callProviderChat, type ChatTurn } from "./model-providers";
+import {
+  MODEL_PROVIDERS,
+  callProviderChat,
+  type ChatTurn,
+  type MediaPart,
+} from "./model-providers";
 import { resolveDefaultModelKey } from "./model-keys";
 import { buildSkillsBlock, listSkills } from "./skills";
 import { isSandboxConfigured, runInSandbox } from "./sandbox";
@@ -10,6 +15,7 @@ import { searchN8nTemplates } from "./n8n-templates";
 import { searchN8nSkillDocs } from "./n8n-skills";
 import { MAX_AGENTS, runSubAgents, subTaskSchema } from "@/agents/orchestrator";
 import { buildSkillToolsBlock, ensureSkillsRegistered, runSkillTool } from "@/skills";
+import { logEvent } from "./activity";
 
 const ADUF_SEVERITIES = ["low", "medium", "high", "critical"] as const;
 
@@ -573,8 +579,12 @@ export async function callAgent(
   repairContext?: string,
   surveyContext?: string,
   factsSheet?: string,
+  options?: {
+    media?: MediaPart[];
+    modelKey?: { providerId: string; apiKey: string };
+  },
 ): Promise<AgentReply & { toolTrace: AgentTraceStep[] }> {
-  const key = await resolveDefaultModelKey(userId);
+  const key = options?.modelKey ?? (await resolveDefaultModelKey(userId));
   if (!key) throw new NoModelConfiguredError();
 
   const provider = MODEL_PROVIDERS[key.providerId];
@@ -602,7 +612,11 @@ export async function callAgent(
           ? m.text
           : JSON.stringify({ reply: m.text, question: m.question ?? null }),
     })),
-    { role: "user" as const, content: userText },
+    {
+      role: "user" as const,
+      content: userText,
+      ...(options?.media?.length ? { media: options.media } : {}),
+    },
   ];
 
   const toolTrace: AgentTraceStep[] = [];
@@ -613,6 +627,9 @@ export async function callAgent(
       system: systemPrompt,
       messages: turns,
     });
+    if (iteration === 0 && options?.media?.length) {
+      turns[turns.length - 1] = { role: "user", content: userText };
+    }
     const parsed = parseAgentReply(text);
 
     if (!parsed.toolCall || toolCallsUsed >= MAX_TOOL_CALLS) {
@@ -704,10 +721,20 @@ export async function callAgent(
     }
 
     if (call.type === "skill_tool") {
+      const userId = billingContext()?.userId ?? null;
       const result = await runSkillTool(call.name, call.input, {
-        userId: billingContext()?.userId ?? null,
+        userId,
         sessionId: "brain-chat",
       });
+      if (userId) {
+        await logEvent(userId, {
+          platform: "aduf",
+          kind: "system",
+          title: `Skill tool: ${call.name}`,
+          detail: result.ok ? "Completed" : `Unavailable: ${result.code}`,
+          status: result.ok ? "ok" : "warn",
+        });
+      }
       step.status = result.ok ? "done" : "error";
       step.detail = result.ok ? "Done" : result.message.slice(0, 300);
       turns.push({

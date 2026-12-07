@@ -13,15 +13,15 @@ import { deleteStoredFile, discardImmediately, expiresAt, maybePurge } from "./f
 import { scanFile, scanMediaPiece } from "./file-scan";
 import { getSupabaseAdmin } from "./supabase";
 import { transcribeAudio } from "./transcribe";
-import { analyzeMedia, DESCRIBE_INSTRUCTION, NoVisionModelError, pickVisionKey } from "./vision";
+import { analyzeMedia, NoVisionModelError, pickVisionKey } from "./vision";
 import type { MediaPart } from "./model-providers";
 
 // The store behind the chat box's attach button. Files go from the browser straight to private storage
-// (so size isn't limited by the web server), then `finishUpload` reads them: documents are parsed,
-// images are described and OCR'd by a vision model, audio is transcribed. The extracted text stays
-// on the server and is read by the AI on every turn.
+// (so size isn't limited by the web server), then `finishUpload` scans them: documents are parsed,
+// audio is transcribed, and image bytes are passed directly to the chat's vision-capable model.
 
 const BUCKET = "agent-files";
+const STORED_IMAGE_EXT = new Set(["jpg", "jpeg", "png", "webp", "gif"]);
 
 interface Row {
   id: string;
@@ -49,8 +49,6 @@ function db() {
     throw new Error("No backend configured: set SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY first.");
   return d;
 }
-
-const safeName = (n: string) => n.replace(/[^\w.-]+/g, "_").slice(-120) || "file";
 
 export function toChatAttachment(r: Row): ChatAttachment {
   const text = r.extracted_text ?? r.summary ?? "";
@@ -95,7 +93,7 @@ export async function startUpload(
   if (a.sizeBytes > limit)
     throw new Error(`That file is too large (${Math.round(limit / 1048576)}MB max for ${kind}s).`);
   const id = crypto.randomUUID();
-  const path = `${userId}/${a.sessionId.replace(/[^\w-]/g, "_").slice(0, 80)}/${id}-${safeName(a.filename)}`;
+  const path = `${userId}/${id}`;
   const { data, error } = await db().storage.from(BUCKET).createSignedUploadUrl(path);
   if (error || !data)
     throw new Error(`Couldn't prepare the upload: ${error?.message ?? "unknown error"}`);
@@ -166,7 +164,7 @@ export async function finishUpload(
     return fail(id, e instanceof Error ? e.message : "Couldn't read the file.", row.storage_path);
   }
   // Nothing reads, shows or keeps a file until it has been scanned.
-  const scan = await scanFile(row.filename, bytes);
+  const scan = await scanFile(row.kind === "image" ? "image.jpg" : row.filename, bytes);
   if (scan.verdict === "blocked")
     return fail(id, scan.reason ?? "That file was blocked for safety.", row.storage_path);
   let text = "";
@@ -174,19 +172,15 @@ export async function finishUpload(
   let note: string | null = null;
   try {
     if (row.kind === "image") {
-      if (!VISION_MIME.has(imageMime(row)) || /heic|heif|tif|bmp|avif/i.test(extOf(row.filename))) {
+      if (!VISION_MIME.has(imageMime(row)) || !STORED_IMAGE_EXT.has(extOf(row.filename))) {
         return fail(
           id,
           "That image format can't be read. Save it as JPEG or PNG and attach it again.",
           row.storage_path,
         );
       }
-      summary = await analyzeMedia(
-        userId,
-        [{ mimeType: imageMime(row), base64: toBase64(bytes) }],
-        DESCRIBE_INSTRUCTION,
-      );
-      text = summary;
+      const invalidImage = scanMediaPiece("jpeg", bytes);
+      if (invalidImage) return fail(id, `Blocked for safety: ${invalidImage}.`, row.storage_path);
     } else if (row.kind === "audio") {
       const t = await transcribeAudio(userId, bytes, row.filename, row.mime_type);
       text = t.text;
@@ -213,7 +207,7 @@ export async function finishUpload(
   } catch (e) {
     return fail(id, e instanceof Error ? e.message : "Couldn't read that file.", row.storage_path);
   }
-  // Big files and all audio are thrown away right now: only what was learned from them is kept.
+  // Large non-image files and audio are discarded immediately; images remain for follow-up questions.
   const discard = discardImmediately(row.kind, Number(row.size_bytes));
   if (discard && (await deleteStoredFile(row.storage_path))) {
     note = [
@@ -376,12 +370,16 @@ export async function loadAttachments(userId: string, ids: string[]): Promise<Lo
   });
 }
 
-/** Original image bytes for a follow-up vision pass on the person's actual question. */
+/** Original image bytes for the vision-capable chat model. */
 export async function loadImageMedia(userId: string, row: Row): Promise<MediaPart | null> {
   if (row.kind !== "image" || !row.storage_path || row.user_id !== userId) return null;
   try {
     return { mimeType: imageMime(row), base64: toBase64(await download(row.storage_path)) };
-  } catch {
+  } catch (error) {
+    console.warn(
+      "[attachments] couldn't load image for chat",
+      error instanceof Error ? error.message : error,
+    );
     return null;
   }
 }

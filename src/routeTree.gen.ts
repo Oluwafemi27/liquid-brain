@@ -19,6 +19,8 @@ import { Route as ConnectorsRouteImport } from './routes/connectors'
 import { Route as GoalsRouteImport } from './routes/goals'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as OverviewRouteImport } from './routes/overview'
+import { Route as PortfolioRouteImport } from './routes/portfolio'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as ScheduleRouteImport } from './routes/schedule'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -106,6 +108,16 @@ const MemoryRoute = MemoryRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OverviewRoute = OverviewRouteImport.update({
+  id: '/overview',
+  path: '/overview',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PortfolioRoute = PortfolioRouteImport.update({
+  id: '/portfolio',
+  path: '/portfolio',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProfileRoute = ProfileRouteImport.update({
@@ -315,6 +327,8 @@ export interface FileRoutesByFullPath {
   '/goals': typeof GoalsRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/overview': typeof OverviewRoute
+  '/portfolio': typeof PortfolioRoute
   '/profile': typeof ProfileRoute
   '/schedule': typeof ScheduleRoute
   '/settings': typeof SettingsRoute
@@ -365,6 +379,8 @@ export interface FileRoutesByTo {
   '/goals': typeof GoalsRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/overview': typeof OverviewRoute
+  '/portfolio': typeof PortfolioRoute
   '/profile': typeof ProfileRoute
   '/schedule': typeof ScheduleRoute
   '/settings': typeof SettingsRoute
@@ -416,6 +432,8 @@ export interface FileRoutesById {
   '/goals': typeof GoalsRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/overview': typeof OverviewRoute
+  '/portfolio': typeof PortfolioRoute
   '/profile': typeof ProfileRoute
   '/schedule': typeof ScheduleRoute
   '/settings': typeof SettingsRoute
@@ -468,6 +486,8 @@ export interface FileRouteTypes {
     | '/goals'
     | '/memory'
     | '/notifications'
+    | '/overview'
+    | '/portfolio'
     | '/profile'
     | '/schedule'
     | '/settings'
@@ -518,6 +538,8 @@ export interface FileRouteTypes {
     | '/goals'
     | '/memory'
     | '/notifications'
+    | '/overview'
+    | '/portfolio'
     | '/profile'
     | '/schedule'
     | '/settings'
@@ -568,6 +590,8 @@ export interface FileRouteTypes {
     | '/goals'
     | '/memory'
     | '/notifications'
+    | '/overview'
+    | '/portfolio'
     | '/profile'
     | '/schedule'
     | '/settings'
@@ -619,6 +643,8 @@ export interface RootRouteChildren {
   GoalsRoute: typeof GoalsRoute
   MemoryRoute: typeof MemoryRoute
   NotificationsRoute: typeof NotificationsRoute
+  OverviewRoute: typeof OverviewRoute
+  PortfolioRoute: typeof PortfolioRoute
   ProfileRoute: typeof ProfileRoute
   ScheduleRoute: typeof ScheduleRoute
   SettingsRoute: typeof SettingsRoute
@@ -721,6 +747,20 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/overview': {
+      id: '/overview'
+      path: '/overview'
+      fullPath: '/overview'
+      preLoaderRoute: typeof OverviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/portfolio': {
+      id: '/portfolio'
+      path: '/portfolio'
+      fullPath: '/portfolio'
+      preLoaderRoute: typeof PortfolioRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/profile': {
@@ -1050,6 +1090,8 @@ const rootRouteChildren: RootRouteChildren = {
   GoalsRoute: GoalsRoute,
   MemoryRoute: MemoryRoute,
   NotificationsRoute: NotificationsRoute,
+  OverviewRoute: OverviewRoute,
+  PortfolioRoute: PortfolioRoute,
   ProfileRoute: ProfileRoute,
   ScheduleRoute: ScheduleRoute,
   SettingsRoute: SettingsRoute,

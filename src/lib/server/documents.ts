@@ -114,15 +114,8 @@ export async function extractText(format: DocFormat, bytes: Uint8Array): Promise
   return result.text;
 }
 
-/** Keeps a client-supplied name from escaping its folder or carrying odd characters. */
-const cleanPart = (v: string, max: number) =>
-  v
-    .replace(/[^\w.-]+/g, "_")
-    .replace(/\.{2,}/g, ".")
-    .slice(-max) || "file";
-
-function storagePath(userId: string, sessionId: string, id: string, filename: string): string {
-  return `${userId}/${cleanPart(sessionId, 80)}/${id}-${cleanPart(filename, 120)}`;
+function storagePath(userId: string, id: string): string {
+  return `${userId}/${id}`;
 }
 
 /** Creates a new document from plain text content, uploads it, and records
@@ -142,7 +135,7 @@ export async function createDocument(args: {
 
   const bytes = await renderBytes(args.format, args.content);
   const id = crypto.randomUUID();
-  const path = storagePath(args.userId, args.sessionId, id, args.filename);
+  const path = storagePath(args.userId, id);
   const mimeType = MIME_BY_FORMAT[args.format];
 
   const { error: uploadError } = await bucket().upload(path, bytes, {
@@ -194,7 +187,7 @@ export async function uploadDocument(args: {
     throw new Error(scan.reason ?? "That file was blocked for safety.");
 
   const id = crypto.randomUUID();
-  const path = storagePath(args.userId, args.sessionId, id, args.filename);
+  const path = storagePath(args.userId, id);
   const mimeType = MIME_BY_FORMAT[args.format];
 
   const { error: uploadError } = await bucket().upload(path, args.bytes, {

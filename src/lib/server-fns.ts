@@ -126,6 +126,7 @@ import { searchN8nTemplates } from "@/lib/server/n8n-templates";
 import { getAnalyticsSummary } from "@/lib/server/analytics";
 import { syncComposioConnections } from "@/lib/server/composio-sync";
 import { getMemoryGraph } from "@/lib/server/memory";
+import { getOverviewSummary } from "@/lib/server/overview";
 import { getAdminAnalytics } from "@/lib/server/admin-analytics";
 import {
   createInsight,
@@ -182,6 +183,14 @@ export const fetchAnalyticsSummaryFn = createServerFn({ method: "POST" })
     const user = await verifyAccessToken(data.accessToken);
     if (!user) return null;
     return getAnalyticsSummary(user.id);
+  });
+
+export const fetchOverviewFn = createServerFn({ method: "POST" })
+  .validator((data: { accessToken: string | null }) => data)
+  .handler(async ({ data }) => {
+    const user = await verifyAccessToken(data.accessToken);
+    if (!user) throw new ImportError(NOT_SIGNED_IN, "reauth");
+    return getOverviewSummary(user.id);
   });
 
 export const fetchGoals = createServerFn({ method: "POST" })
