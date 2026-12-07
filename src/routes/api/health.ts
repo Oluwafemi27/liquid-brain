@@ -12,6 +12,7 @@ import { getKv, redisConfig } from "@/lib/server/kv";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { safeEqual } from "@/lib/server/signed-links";
 import { safeOrigin } from "@/lib/security-headers";
+import { getRateLimitCounters } from "@/lib/server/rate-limit";
 
 /** True only for a clean, full https address (what the app expects), so a typo shows up here. */
 const cleanHttps = (v: string | undefined) => {
@@ -54,6 +55,7 @@ export const Route = createFileRoute("/api/health")({
           load: { inflightAi: aiGate.inflight(), maxAi: aiGate.max },
           cache: (await getKv()).kind,
           redis: redisConfig()?.mode ?? "none",
+          rateLimits: await getRateLimitCounters(),
           // Where this copy runs, and whether the settings that every page depends on are well formed.
           // Names and yes/no only, never values.
           host: process.env["VERCEL"] ? "vercel" : "server",

@@ -2,10 +2,9 @@ import "@tanstack/react-start/server-only";
 import { purgeExpiredDemo } from "./demo";
 import { getSupabaseAdmin } from "./supabase";
 
-// How long uploaded files live. The rule: no original file stays longer than 24 hours, and big
-// files (and every audio/video file) are thrown away the moment they've been read. What the AI
-// learned from a file (its text, transcript or description) is kept with the conversation; the
-// file itself is not.
+// How long uploaded files live. No original stays longer than 24 hours. Audio/video and large
+// non-image files are deleted as soon as they're read; images stay briefly for question-aware
+// analysis in chat. What the AI learned from other files is kept with the conversation.
 
 const BUCKET = "agent-files";
 
@@ -17,7 +16,7 @@ export function fileTtlHours(env: Record<string, string | undefined> = process.e
   return Math.min(hours, 24);
 }
 
-/** Files at or above this size are discarded as soon as they've been read. Default 8 MB. */
+/** Non-image files at or above this size are discarded as soon as they're read. Default 8 MB. */
 export function largeFileBytes(env: Record<string, string | undefined> = process.env): number {
   const n = Number(env["LARGE_FILE_BYTES"]);
   return Number.isFinite(n) && n > 0 ? n : 8 * 1024 * 1024;
@@ -28,7 +27,8 @@ export const expiresAt = (now = Date.now(), env = process.env): string =>
 
 /** True when the original should be deleted right after it's been read. */
 export function discardImmediately(kind: string, sizeBytes: number, env = process.env): boolean {
-  return kind === "audio" || kind === "video" || sizeBytes >= largeFileBytes(env);
+  const immediate = kind === "audio" || kind === "video";
+  return immediate || (kind !== "image" && sizeBytes >= largeFileBytes(env));
 }
 
 /** Deletes one stored file. Never throws: a failed delete is retried by the purge job. */

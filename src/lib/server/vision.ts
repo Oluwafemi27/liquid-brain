@@ -4,9 +4,11 @@ import {
   MODEL_PROVIDERS,
   VISION_PROVIDERS,
   callProviderChat,
+  providerAvailable,
   supportsVision,
   type MediaPart,
 } from "./model-providers";
+import { getSupabaseAdmin } from "./supabase";
 
 // Lets ADUF look at pictures, scanned PDFs and video frames. It uses the owner's default AI model if
 // that model can see images, otherwise any other connected vision-capable model (Claude, ChatGPT,
@@ -23,19 +25,31 @@ export class NoVisionModelError extends Error {
 
 export async function pickVisionKey(
   userId: string,
+  defaultKey?: Awaited<ReturnType<typeof resolveDefaultModelKey>>,
 ): Promise<{ providerId: string; apiKey: string } | null> {
-  const def = await resolveDefaultModelKey(userId);
-  if (def && supportsVision(def.providerId)) return def;
-  for (const id of VISION_PROVIDERS) {
-    if (id === "azure_openai" || id === def?.providerId) continue;
-    const key = await resolveModelKey(userId, id);
-    if (key) return { providerId: id, apiKey: key };
-  }
-  if (def && def.providerId !== "azure_openai") {
-    const azure = await resolveModelKey(userId, "azure_openai");
-    if (azure) return { providerId: "azure_openai", apiKey: azure };
-  }
-  return null;
+  const def = defaultKey === undefined ? await resolveDefaultModelKey(userId) : defaultKey;
+  const defaultProvider = def ? MODEL_PROVIDERS[def.providerId] : undefined;
+  if (
+    def &&
+    defaultProvider &&
+    supportsVision(def.providerId) &&
+    providerAvailable(defaultProvider)
+  )
+    return def;
+  const db = getSupabaseAdmin();
+  if (!db) return null;
+  const { data } = await db
+    .from("user_model_keys")
+    .select("provider_id")
+    .eq("workspace_id", userId)
+    .eq("is_active", true);
+  const connected = new Set((data ?? []).map((row) => row.provider_id as string));
+  const providerId = VISION_PROVIDERS.find(
+    (id) => id !== def?.providerId && connected.has(id) && providerAvailable(MODEL_PROVIDERS[id]!),
+  );
+  if (!providerId) return null;
+  const apiKey = await resolveModelKey(userId, providerId);
+  return apiKey ? { providerId, apiKey } : null;
 }
 
 export const DESCRIBE_INSTRUCTION =

@@ -317,41 +317,48 @@ export async function scanFile(
   if (builtin) return blocked(builtin);
 
   const host = env["CLAMAV_HOST"];
-  if (host) {
-    try {
-      const r = await (deps.clamd ?? scanWithClamd)(
-        bytes,
-        host,
-        Number(env["CLAMAV_PORT"] ?? 3310),
-      );
-      engines.push("ClamAV");
-      if (r.infected) return blocked(`antivirus found ${r.signature ?? "malware"}`);
-    } catch (e) {
-      if (env["SCAN_FAIL_OPEN"] === "true")
-        warnings.push(
-          `ClamAV unavailable (${e instanceof Error ? e.message : "error"}); continued with built-in checks only.`,
-        );
-      else
-        return {
-          verdict: "blocked",
-          reason:
-            "The virus scanner isn't reachable right now, so this file can't be accepted. Try again in a minute.",
-          engines,
-          warnings,
-        };
-    }
-  }
-
   const vtKey = env["VIRUSTOTAL_API_KEY"];
-  if (vtKey) {
-    try {
-      const r = await (deps.virusTotal ?? lookupVirusTotal)(bytes, vtKey);
-      engines.push("VirusTotal");
-      if (r.malicious >= Number(env["VIRUSTOTAL_MIN_DETECTIONS"] ?? 2))
-        return blocked(`${r.malicious} antivirus engines flag this exact file`);
-    } catch (e) {
-      warnings.push(`VirusTotal lookup skipped (${e instanceof Error ? e.message : "error"}).`);
-    }
+  const clamdPromise = host
+    ? (deps.clamd ?? scanWithClamd)(bytes, host, Number(env["CLAMAV_PORT"] ?? 3310)).then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error }),
+      )
+    : Promise.resolve(null);
+  const vtPromise = vtKey
+    ? (deps.virusTotal ?? lookupVirusTotal)(bytes, vtKey).then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error }),
+      )
+    : Promise.resolve(null);
+  const clamdResult = await clamdPromise;
+  if (clamdResult && "result" in clamdResult) {
+    engines.push("ClamAV");
+    if (clamdResult.result.infected)
+      return blocked(`antivirus found ${clamdResult.result.signature ?? "malware"}`);
+  } else if (clamdResult) {
+    const error = clamdResult.error;
+    if (env["SCAN_FAIL_OPEN"] === "true")
+      warnings.push(
+        `ClamAV unavailable (${error instanceof Error ? error.message : "error"}); continued with built-in checks only.`,
+      );
+    else
+      return {
+        verdict: "blocked",
+        reason:
+          "The virus scanner isn't reachable right now, so this file can't be accepted. Try again in a minute.",
+        engines,
+        warnings,
+      };
+  }
+  const vtResult = await vtPromise;
+  if (vtResult && "result" in vtResult) {
+    engines.push("VirusTotal");
+    if (vtResult.result.malicious >= Number(env["VIRUSTOTAL_MIN_DETECTIONS"] ?? 2))
+      return blocked(`${vtResult.result.malicious} antivirus engines flag this exact file`);
+  } else if (vtResult) {
+    warnings.push(
+      `VirusTotal lookup skipped (${vtResult.error instanceof Error ? vtResult.error.message : "error"}).`,
+    );
   }
   return { verdict: "clean", engines, warnings };
 }

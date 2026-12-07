@@ -929,7 +929,10 @@ export async function getActions(userId: string, ids: string[]): Promise<ActionR
 }
 
 /** Proposals waiting on the owner (oldest dropped after PROPOSAL_TTL_DAYS). */
-export async function listPendingActions(userId: string): Promise<ActionRecord[]> {
+export async function listPendingActions(
+  userId: string,
+  opts: { excludeInternal?: boolean } = {},
+): Promise<ActionRecord[]> {
   const db = getSupabaseAdmin();
   if (!db) return [];
   const cutoff = new Date(Date.now() - PROPOSAL_TTL_DAYS * 86_400_000).toISOString();
@@ -939,12 +942,14 @@ export async function listPendingActions(userId: string): Promise<ActionRecord[]
     .eq("user_id", userId)
     .eq("status", "proposed")
     .lt("created_at", cutoff);
-  const { data } = await db
+  let q = db
     .from("agent_actions")
     .select("*")
     .eq("user_id", userId)
     .eq("status", "proposed")
     .order("created_at", { ascending: false })
     .limit(20);
+  if (opts.excludeInternal) q = q.neq("risk", "internal");
+  const { data } = await q;
   return (data ?? []).map((r) => toRecord(r as Row));
 }

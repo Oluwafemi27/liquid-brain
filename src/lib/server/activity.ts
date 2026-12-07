@@ -17,15 +17,19 @@ export async function logEvent(
 ): Promise<void> {
   const db = getSupabaseAdmin();
   if (!db) return;
-  const { error } = await db.from("platform_events").insert({
-    user_id: userId,
-    platform: e.platform,
-    kind: e.kind,
-    title: e.title.slice(0, 200),
-    detail: (e.detail ?? "").slice(0, 600),
-    status: e.status ?? "info",
-  });
-  if (error) console.error("[activity] failed to log event", error.message);
+  try {
+    const { error } = await db.from("platform_events").insert({
+      user_id: userId,
+      platform: e.platform,
+      kind: e.kind,
+      title: e.title.slice(0, 200),
+      detail: (e.detail ?? "").slice(0, 600),
+      status: e.status ?? "info",
+    });
+    if (error) console.error("[activity] failed to log event", error.message);
+  } catch (error) {
+    console.error("[activity] failed to log event", error);
+  }
 }
 
 const ACTION_VERB: Record<ActionStatus, string> = {

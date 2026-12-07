@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
+import { logEvent } from "@/lib/server/activity";
 import { cogneeAdd, cogneeCognify, cogneeDataset } from "../services/cognee";
 
 const MAX_FACTS = 500;
@@ -42,9 +43,35 @@ export async function syncBusinessMemory(userId: string): Promise<{ sent: number
     );
   }
 
-  if (!texts.length) return { sent: 0 };
+  if (!texts.length) {
+    await logEvent(userId, {
+      platform: "cognee",
+      kind: "sync",
+      title: "Cognee memory sync completed",
+      detail: "No memory records were available to send.",
+    });
+    return { sent: 0 };
+  }
   const dataset = cogneeDataset(userId);
-  await cogneeAdd(dataset, texts);
-  await cogneeCognify(dataset);
+  try {
+    await cogneeAdd(dataset, texts);
+    await cogneeCognify(dataset);
+  } catch (error) {
+    await logEvent(userId, {
+      platform: "cognee",
+      kind: "sync",
+      title: "Cognee memory sync failed",
+      detail: "Cognee could not complete the latest memory sync.",
+      status: "error",
+    });
+    throw error;
+  }
+  await logEvent(userId, {
+    platform: "cognee",
+    kind: "sync",
+    title: "Cognee memory sync completed",
+    detail: `Sent ${texts.length.toLocaleString()} source records for indexing.`,
+    status: "ok",
+  });
   return { sent: texts.length };
 }

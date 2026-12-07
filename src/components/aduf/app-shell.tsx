@@ -4,6 +4,7 @@ import {
   Bell,
   Brain,
   CalendarClock,
+  LayoutDashboard,
   Network,
   PackageCheck,
   Plug,
@@ -35,6 +36,7 @@ import { UsageBootstrap } from "./usage-bootstrap";
 import { UsageNotices } from "./usage-notices-banner";
 
 const nav = [
+  { to: "/overview", label: "Overview", icon: LayoutDashboard },
   { to: "/", label: "Brain", icon: Brain },
   { to: "/goals", label: "Goals", icon: Target },
   { to: "/automations", label: "Grid", icon: Waves },
@@ -290,7 +292,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {lockedPage ? <DemoLocked what={lockedPage} /> : children}
       </main>
 
-      <nav className="glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 rounded-none px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] lg:hidden">
+      <nav className="glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 rounded-none px-1 pt-1.5 pb-[env(safe-area-inset-bottom)] lg:hidden">
         {mobileNav.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
