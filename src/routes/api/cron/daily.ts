@@ -8,6 +8,10 @@ import { refreshExpiringN8nCredentials } from "@/lib/server/n8n-composio";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { captureServerError } from "@/lib/server/monitoring";
 import { safeEqual } from "@/lib/server/signed-links";
+import {
+  deleteExpiredScheduleEvents,
+  sendDueScheduleRemindersForAllUsers,
+} from "@/lib/server/schedule";
 
 /** Daily housekeeping (Vercel Cron, see vercel.json): re-check connections, re-sync imports,
  *  raise alerts and send daily summaries. Protected by CRON_SECRET — Vercel sends it as a
@@ -28,6 +32,8 @@ export const Route = createFileRoute("/api/cron/daily")({
           sync: { attempted: 0, failed: 0 },
           alerts: 0,
           digests: 0,
+          scheduleReminders: 0,
+          expiredSchedules: 0,
           errors: 0,
         };
         const purged = await purgeExpiredFiles().catch((e) => {
@@ -58,6 +64,20 @@ export const Route = createFileRoute("/api/cron/daily")({
             summary.errors += 1;
             console.error("[cron] user cycle failed", uid, e);
           }
+        }
+        try {
+          summary.scheduleReminders = await sendDueScheduleRemindersForAllUsers();
+        } catch (e) {
+          summary.errors += 1;
+          console.error("[cron] schedule reminders failed", e);
+          await captureServerError(e, { where: "cron-schedule-reminders" });
+        }
+        try {
+          summary.expiredSchedules = await deleteExpiredScheduleEvents();
+        } catch (e) {
+          summary.errors += 1;
+          console.error("[cron] schedule cleanup failed", e);
+          await captureServerError(e, { where: "cron-schedule-cleanup" });
         }
         const demoPurged = await purgeExpiredDemo().catch(() => 0);
         return Response.json({ ok: true, ...summary, purged, demoPurged });
