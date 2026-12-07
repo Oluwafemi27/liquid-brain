@@ -558,6 +558,7 @@ export const createScheduleEventFn = createServerFn({ method: "POST" })
       accessToken: string | null;
       title: string;
       day: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
+      eventDate?: string;
       startTime: string;
       endTime: string;
       category: "meeting" | "content" | "campaign" | "automation" | "followup" | "other";

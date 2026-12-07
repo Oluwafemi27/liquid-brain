@@ -10,6 +10,7 @@ interface ScheduleEventRealtimeRow {
   id: string;
   title: string;
   day: Weekday;
+  event_date: string;
   start_time: string;
   end_time: string;
   category: ScheduleCategory;
@@ -61,6 +62,7 @@ export function ScheduleBootstrap() {
             id: row.id,
             title: row.title,
             day: row.day,
+            eventDate: row.event_date,
             startTime: row.start_time,
             endTime: row.end_time,
             category: row.category,

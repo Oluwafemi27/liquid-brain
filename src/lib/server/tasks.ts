@@ -7,6 +7,7 @@ import { buildSkillsBlock, listSkills } from "./skills";
 import { NoModelConfiguredError } from "./agent";
 import { isSandboxConfigured, runInSandbox } from "./sandbox";
 import type { AgentTraceStep } from "@/lib/aduf-types";
+import { planExecutionLayers } from "./task-plan";
 
 const planStepSchema = z.object({
   id: z.string().min(1),
@@ -88,6 +89,7 @@ export async function buildPlan(
           `Plan didn't match the required shape: ${parsed.error.message.slice(0, 300)}`,
         );
       }
+      planExecutionLayers(parsed.data.steps);
       return parsed.data;
     },
     { maxAttempts: 4 },
@@ -232,9 +234,42 @@ export async function runTask(
 
   // Concurrent sub-agents — this is the "split into multiple sub-agents"
   // primitive: independent steps run in parallel, not one at a time.
-  const results = await Promise.all(
-    plan.steps.map((step) => runSubAgent(goal, step, skillsBlock, provider, key.apiKey, sessionId)),
-  );
+  const resultsById = new Map<string, SubAgentResult>();
+  for (const layer of planExecutionLayers(plan.steps)) {
+    const completedLayer = await Promise.all(
+      layer.map(async (step) => {
+        const failedDependencies = step.dependsOn
+          .map((id) => resultsById.get(id))
+          .filter((result) => result?.status !== "success");
+        if (failedDependencies.length) {
+          return {
+            stepId: step.id,
+            title: step.title,
+            status: "failed" as const,
+            output: "Skipped because a required earlier step failed.",
+            attempts: 0,
+            trace: [],
+          };
+        }
+        const prerequisiteResults = step.dependsOn
+          .map((id) => resultsById.get(id))
+          .filter((result): result is SubAgentResult => result !== undefined);
+        const executableStep = prerequisiteResults.length
+          ? {
+              ...step,
+              detail:
+                `${step.detail}\n\nCompleted prerequisite results:\n` +
+                prerequisiteResults
+                  .map((result) => `### ${result.title}\n${result.output.slice(0, 6000)}`)
+                  .join("\n\n"),
+            }
+          : step;
+        return runSubAgent(goal, executableStep, skillsBlock, provider, key.apiKey, sessionId);
+      }),
+    );
+    for (const result of completedLayer) resultsById.set(result.stepId, result);
+  }
+  const results = plan.steps.map((step) => resultsById.get(step.id)!);
 
   const synthesisPrompt =
     `Goal: ${goal}\n\nSub-agent results:\n` +

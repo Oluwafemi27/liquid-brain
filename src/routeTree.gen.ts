@@ -46,6 +46,7 @@ import { Route as ApiConnectorsTelegramRouteImport } from './routes/api/connecto
 import { Route as ApiCronDailyRouteImport } from './routes/api/cron/daily'
 import { Route as ApiCronN8nCredentialsRouteImport } from './routes/api/cron/n8n-credentials'
 import { Route as ApiCronPurgeFilesRouteImport } from './routes/api/cron/purge-files'
+import { Route as ApiCronScheduleRouteImport } from './routes/api/cron/schedule'
 import { Route as ApiDocumentsConvertRouteImport } from './routes/api/documents/convert'
 import { Route as ApiDocumentsLinkRouteImport } from './routes/api/documents/link'
 import { Route as ApiDocumentsUploadRouteImport } from './routes/api/documents/upload'
@@ -246,6 +247,11 @@ const ApiCronPurgeFilesRoute = ApiCronPurgeFilesRouteImport.update({
   path: '/api/cron/purge-files',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCronScheduleRoute = ApiCronScheduleRouteImport.update({
+  id: '/api/cron/schedule',
+  path: '/api/cron/schedule',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDocumentsConvertRoute = ApiDocumentsConvertRouteImport.update({
   id: '/convert',
   path: '/convert',
@@ -354,6 +360,7 @@ export interface FileRoutesByFullPath {
   '/api/cron/daily': typeof ApiCronDailyRoute
   '/api/cron/n8n-credentials': typeof ApiCronN8nCredentialsRoute
   '/api/cron/purge-files': typeof ApiCronPurgeFilesRoute
+  '/api/cron/schedule': typeof ApiCronScheduleRoute
   '/api/documents/convert': typeof ApiDocumentsConvertRoute
   '/api/documents/link': typeof ApiDocumentsLinkRoute
   '/api/documents/upload': typeof ApiDocumentsUploadRoute
@@ -406,6 +413,7 @@ export interface FileRoutesByTo {
   '/api/cron/daily': typeof ApiCronDailyRoute
   '/api/cron/n8n-credentials': typeof ApiCronN8nCredentialsRoute
   '/api/cron/purge-files': typeof ApiCronPurgeFilesRoute
+  '/api/cron/schedule': typeof ApiCronScheduleRoute
   '/api/documents/convert': typeof ApiDocumentsConvertRoute
   '/api/documents/link': typeof ApiDocumentsLinkRoute
   '/api/documents/upload': typeof ApiDocumentsUploadRoute
@@ -459,6 +467,7 @@ export interface FileRoutesById {
   '/api/cron/daily': typeof ApiCronDailyRoute
   '/api/cron/n8n-credentials': typeof ApiCronN8nCredentialsRoute
   '/api/cron/purge-files': typeof ApiCronPurgeFilesRoute
+  '/api/cron/schedule': typeof ApiCronScheduleRoute
   '/api/documents/convert': typeof ApiDocumentsConvertRoute
   '/api/documents/link': typeof ApiDocumentsLinkRoute
   '/api/documents/upload': typeof ApiDocumentsUploadRoute
@@ -513,6 +522,7 @@ export interface FileRouteTypes {
     | '/api/cron/daily'
     | '/api/cron/n8n-credentials'
     | '/api/cron/purge-files'
+    | '/api/cron/schedule'
     | '/api/documents/convert'
     | '/api/documents/link'
     | '/api/documents/upload'
@@ -565,6 +575,7 @@ export interface FileRouteTypes {
     | '/api/cron/daily'
     | '/api/cron/n8n-credentials'
     | '/api/cron/purge-files'
+    | '/api/cron/schedule'
     | '/api/documents/convert'
     | '/api/documents/link'
     | '/api/documents/upload'
@@ -617,6 +628,7 @@ export interface FileRouteTypes {
     | '/api/cron/daily'
     | '/api/cron/n8n-credentials'
     | '/api/cron/purge-files'
+    | '/api/cron/schedule'
     | '/api/documents/convert'
     | '/api/documents/link'
     | '/api/documents/upload'
@@ -670,6 +682,7 @@ export interface RootRouteChildren {
   ApiCronDailyRoute: typeof ApiCronDailyRoute
   ApiCronN8nCredentialsRoute: typeof ApiCronN8nCredentialsRoute
   ApiCronPurgeFilesRoute: typeof ApiCronPurgeFilesRoute
+  ApiCronScheduleRoute: typeof ApiCronScheduleRoute
   ApiSandboxRunRoute: typeof ApiSandboxRunRoute
   ApiTasksRunRoute: typeof ApiTasksRunRoute
   ApiConnectorsProviderAuthorizeRoute: typeof ApiConnectorsProviderAuthorizeRoute
@@ -938,6 +951,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronPurgeFilesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/cron/schedule': {
+      id: '/api/cron/schedule'
+      path: '/api/cron/schedule'
+      fullPath: '/api/cron/schedule'
+      preLoaderRoute: typeof ApiCronScheduleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/documents/convert': {
       id: '/api/documents/convert'
       path: '/convert'
@@ -1117,6 +1137,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCronDailyRoute: ApiCronDailyRoute,
   ApiCronN8nCredentialsRoute: ApiCronN8nCredentialsRoute,
   ApiCronPurgeFilesRoute: ApiCronPurgeFilesRoute,
+  ApiCronScheduleRoute: ApiCronScheduleRoute,
   ApiSandboxRunRoute: ApiSandboxRunRoute,
   ApiTasksRunRoute: ApiTasksRunRoute,
   ApiConnectorsProviderAuthorizeRoute: ApiConnectorsProviderAuthorizeRoute,

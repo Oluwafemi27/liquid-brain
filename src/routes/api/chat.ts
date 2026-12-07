@@ -29,6 +29,7 @@ import { resolveDefaultModelKey } from "@/lib/server/model-keys";
 import { pickVisionKey } from "@/lib/server/vision";
 import { getSupabaseAdmin } from "@/lib/server/supabase";
 import { getSurvey, surveyToContext, verifyAccessToken } from "@/lib/server/survey";
+import { sendDueScheduleReminders } from "@/lib/server/schedule";
 import type {
   AdufAnalysis,
   AgentTraceStep,
@@ -380,6 +381,26 @@ async function handleChat(
       .map((s) => `${s.label}: ${s.state === "missing" ? "no data" : "out of date"}`);
     const cleanReply = result.reply.replace(/\s*\[S\d+\]/g, "");
     result.reply = cleanReply;
+    if (authedUser) {
+      try {
+        const reminders = await sendDueScheduleReminders(authedUser.id, new Date(), {
+          conversationEnd: true,
+        });
+        if (reminders.length) {
+          result.reply +=
+            "\n\nA quick schedule reminder: " +
+            reminders
+              .map(
+                (reminder) =>
+                  `${reminder.title} is at ${reminder.startTime} on ${reminder.eventDate}`,
+              )
+              .join("; ") +
+            ".";
+        }
+      } catch (error) {
+        console.error("[api/chat] schedule reminder delivery failed", error);
+      }
+    }
 
     // Record the proposal on the server. Low-risk internal ones run now; the rest wait for a tap.
     let proposedAction: ProposedAction | null = result.proposedAction ?? null;
