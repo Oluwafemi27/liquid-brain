@@ -94,12 +94,17 @@ const PAGE_PATH: Record<string, string> = { automations: "/automations" };
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 const SCHEMAS = {
-  create_reminder: z.object({
-    title: z.string().min(1).max(120),
-    day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]),
-    startTime: hhmm,
-    endTime: hhmm,
-  }),
+  create_reminder: z
+    .object({
+      title: z.string().min(1).max(120),
+      day: z.enum(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]),
+      startTime: hhmm,
+      endTime: hhmm,
+    })
+    .refine(
+      (event) => event.endTime > event.startTime,
+      "The end time must be after the start time.",
+    ),
   create_goal: z.object({
     title: z.string().min(1).max(120),
     target: z.number().positive(),

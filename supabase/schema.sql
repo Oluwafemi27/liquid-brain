@@ -655,9 +655,11 @@ create policy "Public read (single-tenant)" on insights for select using (true);
 
 create table if not exists schedule_events (
   id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete cascade,
   workspace_id text not null default 'default',
   title text not null,
   day text not null check (day in ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')),
+  event_date date not null,
   start_time text not null,             -- 24h "HH:MM"
   end_time text not null,               -- 24h "HH:MM"
   category text not null default 'other'
@@ -668,12 +670,24 @@ create table if not exists schedule_events (
   updated_at timestamptz not null default now()
 );
 create index if not exists schedule_events_workspace_idx on schedule_events (workspace_id, day);
+create index if not exists schedule_events_user_date_idx on schedule_events (user_id, event_date);
 
 alter table schedule_events enable row level security;
 create policy "Public read (single-tenant)" on schedule_events for select using (true);
 
 alter publication supabase_realtime add table insights;
 alter publication supabase_realtime add table schedule_events;
+
+create table if not exists public.schedule_reminder_deliveries (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references public.schedule_events(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  stage text not null check (stage in ('24h', '6h', '1h')),
+  sent_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (event_id, stage)
+);
+alter table public.schedule_reminder_deliveries enable row level security;
 
 -- === Migration 013: reconcile supabase_realtime publication ===
 -- See supabase/migrations/013_reconcile_realtime_publication.sql for why

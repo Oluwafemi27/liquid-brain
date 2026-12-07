@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { addDays, format, startOfWeek } from "date-fns";
+import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { motion } from "framer-motion";
 import {
   CalendarClock,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Megaphone,
   PenLine,
@@ -61,11 +63,6 @@ function formatTime(t: string) {
   return `${h}:${(mStr ?? "00").padStart(2, "0")} ${ampm}`;
 }
 
-function minutesOf(t: string) {
-  const [h, m] = t.split(":").map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
-}
-
 const inputClass =
   "min-w-0 rounded-full bg-white/8 px-4 py-2.5 text-sm outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring [color-scheme:dark]";
 
@@ -73,51 +70,52 @@ function SchedulePage() {
   const { scheduleEvents, addScheduleEvent, toggleScheduleEventDone, deleteScheduleEvent } =
     useAduf();
 
-  const weekStart = useMemo(() => startOfWeek(new Date(), { weekStartsOn: 1 }), []);
+  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
   const weekDates = useMemo(() => WEEKDAYS.map((_, i) => addDays(weekStart, i)), [weekStart]);
-  const todayLabel = format(new Date(), "EEE") as Weekday;
+  const todayDate = format(new Date(), "yyyy-MM-dd");
 
-  const [selectedDay, setSelectedDay] = useState<Weekday>(todayLabel);
+  const [selectedDate, setSelectedDate] = useState(todayDate);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
-  const [day, setDay] = useState<Weekday>(todayLabel);
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [category, setCategory] = useState<ScheduleCategory>("meeting");
   const [notes, setNotes] = useState("");
 
-  const eventsByDay = useMemo(() => {
-    const map = new Map<Weekday, ScheduleEvent[]>();
-    for (const d of WEEKDAYS) map.set(d, []);
-    for (const e of scheduleEvents) map.get(e.day)?.push(e);
-    for (const d of WEEKDAYS)
-      map.get(d)?.sort((a, b) => minutesOf(a.startTime) - minutesOf(b.startTime));
-    return map;
-  }, [scheduleEvents]);
+  function chooseDate(date: Date) {
+    setWeekStart(startOfWeek(date, { weekStartsOn: 1 }));
+    setSelectedDate(format(date, "yyyy-MM-dd"));
+  }
 
-  const dayEvents = eventsByDay.get(selectedDay) ?? [];
+  function shiftWeek(amount: number) {
+    chooseDate(addDays(weekStart, amount * 7));
+  }
+
+  const selectedDay = format(parseISO(`${selectedDate}T00:00:00`), "EEE") as Weekday;
+  const day = selectedDay;
+  const dayEvents = useMemo(
+    () =>
+      scheduleEvents
+        .filter((event) => event.eventDate === selectedDate)
+        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    [scheduleEvents, selectedDate],
+  );
 
   /** Nearest upcoming event across the whole week from right now. */
-  const upNext = useMemo(() => {
-    if (scheduleEvents.length === 0) return null;
-    const todayIdx = WEEKDAYS.indexOf(todayLabel);
-    const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-    let best: { event: ScheduleEvent; rank: number } | null = null;
-    for (const e of scheduleEvents) {
-      if (e.done) continue;
-      const idx = WEEKDAYS.indexOf(e.day);
-      let daysAhead = (idx - todayIdx + 7) % 7;
-      if (daysAhead === 0 && minutesOf(e.startTime) < nowMinutes) daysAhead = 7;
-      const rank = daysAhead * 1440 + minutesOf(e.startTime);
-      if (!best || rank < best.rank) best = { event: e, rank };
-    }
-    return best?.event ?? null;
-  }, [scheduleEvents, todayLabel]);
+  const upNext = useMemo(
+    () =>
+      scheduleEvents
+        .filter((event) => !event.done)
+        .filter((event) => new Date(`${event.eventDate}T${event.startTime}:00`) >= new Date())
+        .sort((a, b) =>
+          `${a.eventDate}T${a.startTime}`.localeCompare(`${b.eventDate}T${b.startTime}`),
+        )[0] ?? null,
+    [scheduleEvents],
+  );
 
   function resetForm() {
     setTitle("");
     setNotes("");
-    setDay(selectedDay);
     setStartTime("09:00");
     setEndTime("10:00");
     setCategory("meeting");
@@ -129,7 +127,6 @@ function SchedulePage() {
         <PageHeader eyebrow="Schedule" title="Your Week">
           <button
             onClick={() => {
-              setDay(selectedDay);
               setCreating((c) => !c);
             }}
             className="flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-medium text-background transition-transform hover:scale-[1.03]"
@@ -145,10 +142,11 @@ function SchedulePage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!title.trim() || !startTime || !endTime) return;
+                if (!title.trim() || !startTime || !endTime || endTime <= startTime) return;
                 addScheduleEvent({
                   title: title.trim(),
                   day,
+                  eventDate: selectedDate,
                   startTime,
                   endTime,
                   category,
@@ -165,23 +163,27 @@ function SchedulePage() {
                 placeholder="e.g. WhatsApp campaign review"
                 className={cn(inputClass, "sm:col-span-2 lg:col-span-2")}
               />
-              <select
-                value={day}
-                onChange={(e) => setDay(e.target.value as Weekday)}
+              <input
+                type="date"
+                value={selectedDate}
+                min={todayDate}
+                onChange={(e) => {
+                  if (e.target.value) chooseDate(parseISO(`${e.target.value}T00:00:00`));
+                }}
                 className={inputClass}
-              >
-                {WEEKDAYS.map((d) => (
-                  <option key={d} value={d} className="bg-[oklch(0.19_0.02_258)]">
-                    {d}
-                  </option>
-                ))}
-              </select>
+                aria-label="Event date"
+              />
               <input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
                 className={inputClass}
               />
+              {endTime <= startTime ? (
+                <p className="text-[11px] text-destructive sm:col-span-2 lg:col-span-6">
+                  End time must be later than start time.
+                </p>
+              ) : null}
               <input
                 type="time"
                 value={endTime}
@@ -207,6 +209,7 @@ function SchedulePage() {
               />
               <button
                 type="submit"
+                disabled={!title.trim() || endTime <= startTime}
                 className="rounded-full px-5 py-2.5 text-xs font-medium text-background"
                 style={{ background: "var(--gradient-accent)" }}
               >
@@ -231,23 +234,44 @@ function SchedulePage() {
               <p className="truncate text-sm font-semibold">{upNext.title}</p>
             </div>
             <p className="shrink-0 text-xs text-muted-foreground">
-              {upNext.day} · {formatTime(upNext.startTime)}
+              {format(parseISO(`${upNext.eventDate}T00:00:00`), "EEE, MMM d")} ·{" "}
+              {formatTime(upNext.startTime)}
             </p>
           </GlassCard>
         ) : null}
 
-        {/* Week strip — day + date tabs */}
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-xs text-muted-foreground">Week of {format(weekStart, "MMM d")}</p>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => shiftWeek(-1)}
+              aria-label="Previous week"
+              className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-white/8 hover:text-foreground"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => shiftWeek(1)}
+              aria-label="Next week"
+              className="grid h-8 w-8 place-items-center rounded-full text-muted-foreground hover:bg-white/8 hover:text-foreground"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        {/* Week strip — dated tabs */}
         <GlassCard hover={false} className="mb-6 overflow-x-auto p-2 sm:p-3">
           <div className="grid min-w-[560px] grid-cols-7 gap-1.5 sm:gap-2">
             {WEEKDAYS.map((d, i) => {
               const date = weekDates[i];
-              const count = eventsByDay.get(d)?.length ?? 0;
-              const isToday = d === todayLabel;
-              const isSelected = d === selectedDay;
+              const dateKey = date ? format(date, "yyyy-MM-dd") : "";
+              const count = scheduleEvents.filter((event) => event.eventDate === dateKey).length;
+              const isToday = dateKey === todayDate;
+              const isSelected = dateKey === selectedDate;
               return (
                 <button
                   key={d}
-                  onClick={() => setSelectedDay(d)}
+                  onClick={() => date && setSelectedDate(dateKey)}
                   className={cn(
                     "flex flex-col items-center gap-1 rounded-2xl px-2 py-3 text-center transition-colors",
                     isSelected
@@ -279,13 +303,10 @@ function SchedulePage() {
           <div className="flex items-center justify-between gap-3 border-b border-border p-5">
             <div>
               <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                {selectedDay === todayLabel ? "Today" : "Agenda"}
+                {selectedDate === todayDate ? "Today" : "Agenda"}
               </p>
               <h2 className="mt-0.5 text-base font-semibold">
-                {selectedDay}
-                {weekDates[WEEKDAYS.indexOf(selectedDay)]
-                  ? `, ${format(weekDates[WEEKDAYS.indexOf(selectedDay)]!, "MMMM d")}`
-                  : ""}
+                {format(parseISO(`${selectedDate}T00:00:00`), "EEEE, MMMM d")}
               </h2>
             </div>
             <span className="glass rounded-full px-3 py-1 text-[10px] text-muted-foreground">
@@ -295,10 +316,11 @@ function SchedulePage() {
 
           {dayEvents.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-5 py-12 text-center">
-              <p className="text-sm text-muted-foreground">Nothing on {selectedDay} yet.</p>
+              <p className="text-sm text-muted-foreground">
+                Nothing scheduled for {format(parseISO(`${selectedDate}T00:00:00`), "MMMM d")}.
+              </p>
               <button
                 onClick={() => {
-                  setDay(selectedDay);
                   setCreating(true);
                 }}
                 className="rounded-full px-4 py-2 text-xs font-medium text-background"

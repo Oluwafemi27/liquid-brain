@@ -1,14 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   Bot,
   CheckCircle2,
   Clock3,
   Database,
   HeartPulse,
-  Layers3,
   Plug,
   RefreshCw,
   ShieldCheck,
@@ -17,10 +15,10 @@ import {
   Zap,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { ActionCard } from "@/components/aduf/action-card";
 import { AppShell } from "@/components/aduf/app-shell";
-import { GlassCard, ProgressRing } from "@/components/aduf/liquid";
+import { GlassCard } from "@/components/aduf/liquid";
 import { Button } from "@/components/ui/button";
 import { useLiveRefresh } from "@/hooks/use-live-refresh";
 import { authHeaders } from "@/lib/auth-headers";
@@ -38,54 +36,18 @@ type ApiHealth = {
   time: string;
 };
 
+type TaskResult = {
+  synthesis?: string;
+  results?: Array<{ title: string; status: "success" | "failed"; output: string }>;
+  error?: string;
+};
+
 function relativeTime(iso: string | null | undefined): string {
-  if (!iso) return "No successful run recorded";
+  if (!iso) return "No successful run yet";
   const date = new Date(iso);
   return Number.isNaN(date.getTime())
     ? "Last run time unavailable"
     : formatDistanceToNow(date, { addSuffix: true });
-}
-
-function MetricCard({
-  icon: Icon,
-  label,
-  value,
-  detail,
-  tone = "cyan",
-  to,
-}: {
-  icon: typeof Activity;
-  label: string;
-  value: string;
-  detail: string;
-  tone?: "cyan" | "violet" | "green" | "amber";
-  to: "/goals" | "/automations" | "/connectors" | "/analytics" | "/memory" | "/notifications";
-}) {
-  const toneClass = {
-    cyan: "border-cyan-400/25 bg-cyan-400/[0.05] text-cyan-200",
-    violet: "border-violet-400/25 bg-violet-400/[0.05] text-violet-200",
-    green: "border-emerald-400/25 bg-emerald-400/[0.05] text-emerald-200",
-    amber: "border-amber-400/25 bg-amber-400/[0.05] text-amber-200",
-  }[tone];
-
-  return (
-    <Link to={to} className="block min-w-0">
-      <GlassCard hover className={cn("h-full min-h-36 p-4 sm:p-5", toneClass)}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-              {label}
-            </p>
-            <p className="mt-2 truncate font-display text-3xl font-semibold tabular-nums text-foreground">
-              {value}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-          </div>
-          <Icon className="h-5 w-5 shrink-0" aria-hidden />
-        </div>
-      </GlassCard>
-    </Link>
-  );
 }
 
 export const Route = createFileRoute("/overview")({
@@ -94,13 +56,47 @@ export const Route = createFileRoute("/overview")({
       { title: "Overview — ADUF AI" },
       {
         name: "description",
-        content:
-          "A live overview of your AI agents, business sources, workflows, approvals and memory.",
+        content: "A compact, live command center for your AI team, business sources and work.",
       },
     ],
   }),
   component: OverviewPage,
 });
+
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  detail,
+  tone,
+  to,
+}: {
+  icon: typeof Activity;
+  label: string;
+  value: string;
+  detail: string;
+  tone: string;
+  to: "/memory" | "/analytics" | "/connectors" | "/automations";
+}) {
+  return (
+    <Link to={to} className="block min-w-0">
+      <GlassCard hover className="h-full min-h-24 p-3.5 sm:p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-[10px] font-medium uppercase tracking-[0.13em] text-muted-foreground">
+              {label}
+            </p>
+            <p className="mt-1 font-display text-2xl font-semibold tabular-nums">{value}</p>
+            <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{detail}</p>
+          </div>
+          <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-xl", tone)}>
+            <Icon className="h-4 w-4" aria-hidden />
+          </span>
+        </div>
+      </GlassCard>
+    </Link>
+  );
+}
 
 function OverviewPage() {
   const { user, accessToken } = useAuth();
@@ -109,8 +105,9 @@ function OverviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncingCognee, setSyncingCognee] = useState(false);
-  const [cogneeSyncError, setCogneeSyncError] = useState<string | null>(null);
+  const [goal, setGoal] = useState("");
+  const [runningTask, setRunningTask] = useState(false);
+  const [taskResult, setTaskResult] = useState<TaskResult | null>(null);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -120,9 +117,8 @@ function OverviewPage() {
         fetch("/api/health"),
       ]);
       if (!healthResponse.ok) throw new Error(`Health check returned ${healthResponse.status}.`);
-      const nextHealth = (await healthResponse.json()) as ApiHealth;
       setSummary(nextSummary);
-      setApiHealth(nextHealth);
+      setApiHealth((await healthResponse.json()) as ApiHealth);
       setError(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The overview could not be loaded.");
@@ -137,62 +133,61 @@ function OverviewPage() {
   const updateApproval = (updated: ActionRecord) => {
     setSummary((current) => {
       if (!current) return current;
-      const remainsPending = updated.status === "proposed" && updated.risk !== "internal";
-      const wasVisible = current.pendingApprovals.some((action) => action.id === updated.id);
+      const pending = updated.status === "proposed" && updated.risk !== "internal";
+      const visible = current.pendingApprovals.some((action) => action.id === updated.id);
       return {
         ...current,
-        pendingApprovals: remainsPending
+        pendingApprovals: pending
           ? current.pendingApprovals.map((action) => (action.id === updated.id ? updated : action))
           : current.pendingApprovals.filter((action) => action.id !== updated.id),
-        pendingApprovalsCount: remainsPending
+        pendingApprovalsCount: pending
           ? current.pendingApprovalsCount
-          : Math.max(0, current.pendingApprovalsCount - Number(wasVisible)),
+          : Math.max(0, current.pendingApprovalsCount - Number(visible)),
       };
     });
   };
 
-  const syncCognee = async () => {
-    setSyncingCognee(true);
-    setCogneeSyncError(null);
+  const runAssignment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (goal.trim().length < 3 || runningTask) return;
+    setRunningTask(true);
+    setTaskResult(null);
     try {
-      const response = await fetch("/api/skills/cognee-sync", {
+      const response = await fetch("/api/tasks/run", {
         method: "POST",
-        headers: authHeaders(),
+        headers: { "content-type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ goal: goal.trim(), mode: "run" }),
       });
-      const result = (await response.json()) as { sent?: number; error?: string };
-      if (!response.ok) throw new Error(result.error ?? `Cognee sync returned ${response.status}.`);
-      await refresh();
+      const result = (await response.json()) as TaskResult;
+      if (!response.ok) throw new Error(result.error ?? `Assignment failed (${response.status}).`);
+      setTaskResult(result);
     } catch (cause) {
-      setCogneeSyncError(
-        cause instanceof Error ? cause.message : "Cognee couldn't sync business memory.",
-      );
+      setTaskResult({
+        error: cause instanceof Error ? cause.message : "ADUF couldn't execute that assignment.",
+      });
     } finally {
-      setSyncingCognee(false);
+      setRunningTask(false);
     }
   };
 
   const systemOnline = Boolean(apiHealth?.ok && apiHealth.database === "configured");
   const run = summary?.health.lastSuccessfulAgentRun;
-  const sources = summary?.sources;
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-[1180px] px-4 py-5 sm:px-6 lg:py-8">
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+      <div className="mx-auto max-w-[1320px] px-4 py-4 sm:px-6 sm:py-5">
+        <header className="mb-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase tracking-[0.2em] text-cyan-200/75">
               Your business brain
             </p>
-            <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+            <h1 className="mt-0.5 font-display text-2xl font-semibold tracking-tight sm:text-3xl">
               Overview
             </h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              The live pulse of your agents, data and automations.
-            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Link to="/">
-              <Button variant="outline" size="sm">
+              <Button variant="outline" size="sm" className="rounded-full">
                 <Sparkles /> Ask ADUF
               </Button>
             </Link>
@@ -210,8 +205,8 @@ function OverviewPage() {
         </header>
 
         {error && !summary ? (
-          <GlassCard hover={false} className="mb-6 border-amber-400/30">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <GlassCard hover={false} className="mb-3 border-amber-400/30 p-4">
+            <div className="flex items-center justify-between gap-3">
               <p role="alert" className="text-sm text-amber-100">
                 {error}
               </p>
@@ -222,8 +217,8 @@ function OverviewPage() {
           </GlassCard>
         ) : null}
         {error && summary ? (
-          <p role="status" className="mb-4 text-xs text-amber-200">
-            Refresh failed. Showing the last loaded data: {error}
+          <p role="status" className="mb-2 text-xs text-amber-200">
+            Refresh failed: {error}
           </p>
         ) : null}
 
@@ -231,26 +226,26 @@ function OverviewPage() {
           <>
             <GlassCard
               hover={false}
-              className="mb-6 border-cyan-300/20 bg-gradient-to-br from-cyan-400/[0.08] via-card to-violet-500/[0.08] p-5 sm:p-6"
+              className="mb-3 border-white/10 bg-gradient-to-r from-cyan-400/[0.09] via-card to-violet-500/[0.08] p-3.5 sm:p-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div
+              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
                     className={cn(
-                      "grid h-12 w-12 place-items-center rounded-2xl border",
+                      "grid h-10 w-10 shrink-0 place-items-center rounded-2xl",
                       systemOnline
-                        ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-300"
-                        : "border-amber-300/30 bg-amber-400/10 text-amber-200",
+                        ? "bg-emerald-400/10 text-emerald-300"
+                        : "bg-amber-400/10 text-amber-200",
                     )}
                   >
-                    <HeartPulse className="h-6 w-6" />
-                  </div>
-                  <div>
+                    <HeartPulse className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-lg font-semibold">System health</h2>
+                      <h2 className="text-sm font-semibold">System health</h2>
                       <span
                         className={cn(
-                          "rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider",
+                          "rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider",
                           systemOnline
                             ? "bg-emerald-400/15 text-emerald-300"
                             : "bg-amber-400/15 text-amber-200",
@@ -259,182 +254,214 @@ function OverviewPage() {
                         {systemOnline ? "Operational" : "Needs attention"}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      API {apiHealth?.ok ? "responding" : "unavailable"} · Database{" "}
-                      {apiHealth?.database === "configured" ? "connected" : "not configured"} ·{" "}
-                      {summary.health.cache === "redis"
-                        ? "Redis counters configured"
-                        : "in-memory counters"}
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      API {apiHealth?.ok ? "online" : "offline"} · Database{" "}
+                      {apiHealth?.database === "configured" ? "connected" : "unavailable"} ·{" "}
+                      {summary.health.cache} cache
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
-                  <div>
-                    <p className="text-muted-foreground">Rate-limit checks · this minute</p>
-                    <p className="mt-1 font-medium tabular-nums">
-                      {summary.health.rateLimits.requests.toLocaleString()} requests
-                      <span className="text-muted-foreground">
-                        {" "}
-                        · {summary.health.rateLimits.blocked.toLocaleString()} blocked
-                      </span>
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-muted-foreground">Last successful agent run</p>
-                    <p className="mt-1 font-medium">
-                      {run
-                        ? `${run.label} · ${relativeTime(run.createdAt)}`
-                        : "No successful run recorded"}
-                    </p>
-                  </div>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px]">
+                  <span className="text-muted-foreground">
+                    <span className="text-foreground">
+                      {summary.health.rateLimits.requests.toLocaleString()}
+                    </span>{" "}
+                    requests/min
+                  </span>
+                  <span className="text-muted-foreground">
+                    Last agent run:{" "}
+                    <span className="text-foreground">
+                      {run ? relativeTime(run.createdAt) : "not yet"}
+                    </span>
+                  </span>
                 </div>
               </div>
             </GlassCard>
 
             <section
               aria-label="Workspace metrics"
-              className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+              className="mb-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4"
             >
-              <MetricCard
+              <Metric
                 icon={Bot}
-                label="Agents active"
+                label="AI skills"
                 value={summary.agents.implemented.toLocaleString()}
-                detail={`${summary.agents.skillToolCalls7d.toLocaleString()} skill-tool calls · 7 days`}
-                tone="violet"
+                detail={`${summary.agents.skillToolCalls7d.toLocaleString()} tool calls · 7d`}
+                tone="bg-violet-400/10 text-violet-200"
                 to="/memory"
               />
-              <MetricCard
+              <Metric
                 icon={Zap}
-                label="Executions"
+                label="Actions"
                 value={summary.executions.actions24h.toLocaleString()}
-                detail={`${summary.executions.actions7d.toLocaleString()} actions · 7 days`}
-                tone="cyan"
+                detail={`${summary.executions.actions7d.toLocaleString()} · last 7 days`}
+                tone="bg-cyan-400/10 text-cyan-200"
                 to="/analytics"
               />
-              <MetricCard
+              <Metric
                 icon={Plug}
-                label="Sources connected"
+                label="Connected sources"
                 value={summary.sources.connected.toLocaleString()}
-                detail={`${summary.sources.configured} configured · ${summary.sources.health.live} live · ${summary.sources.health.delayed} delayed · ${summary.sources.health.broken} broken`}
-                tone={summary.sources.health.broken ? "amber" : "green"}
+                detail={`${summary.sources.health.live} live · ${summary.sources.health.broken} need attention`}
+                tone={
+                  summary.sources.health.broken
+                    ? "bg-amber-400/10 text-amber-200"
+                    : "bg-emerald-400/10 text-emerald-200"
+                }
                 to="/connectors"
               />
-              <MetricCard
+              <Metric
                 icon={Workflow}
                 label="Workflows"
-                value={(
-                  summary.workflows.active +
-                  summary.workflows.drafts +
-                  summary.workflows.errors
-                ).toLocaleString()}
-                detail={`${summary.workflows.active} active · ${summary.workflows.drafts} drafts · ${summary.workflows.errors} errors`}
-                tone="violet"
+                value={summary.workflows.active.toLocaleString()}
+                detail={`${summary.workflows.drafts} drafts · ${summary.workflows.errors} errors`}
+                tone="bg-indigo-400/10 text-indigo-200"
                 to="/automations"
               />
             </section>
 
-            <div className="mb-6 grid gap-3 lg:grid-cols-[0.8fr_1.2fr]">
-              <GlassCard
-                hover={false}
-                className="flex min-h-48 items-center justify-center gap-6 p-5"
-              >
-                <ProgressRing
-                  value={summary.executions.successRate7d ?? 0}
-                  label={
-                    summary.executions.successRate7d === null
-                      ? "—"
-                      : `${summary.executions.successRate7d}%`
-                  }
-                  sublabel="successful actions"
-                  size={118}
-                  color="rgb(74 222 128)"
-                />
-                <div className="min-w-0">
-                  <p className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
-                    Success rate · 7 days
-                  </p>
-                  <p className="mt-2 text-sm font-medium">
+            <div className="grid items-start gap-3 xl:grid-cols-[1.05fr_0.95fr]">
+              <GlassCard hover={false} className="p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold">
+                      <Bot className="h-4 w-4 text-cyan-200" /> Assign work to ADUF
+                    </h2>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      ADUF plans the work, runs independent steps, then reports back.
+                    </p>
+                  </div>
+                  <Link to="/goals" className="text-[11px] text-cyan-200 hover:text-cyan-100">
+                    Goals <ArrowRight className="ml-1 inline h-3 w-3" />
+                  </Link>
+                </div>
+                <form onSubmit={(event) => void runAssignment(event)} className="flex gap-2">
+                  <input
+                    value={goal}
+                    onChange={(event) => setGoal(event.target.value)}
+                    placeholder="What should ADUF get done?"
+                    aria-label="Assignment for ADUF"
+                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-black/20 px-4 py-2.5 text-xs outline-none placeholder:text-muted-foreground focus:border-cyan-300/40 focus:ring-2 focus:ring-cyan-300/10"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={runningTask || goal.trim().length < 3 || !accessToken}
+                    className="shrink-0 rounded-full"
+                  >
+                    {runningTask ? <RefreshCw className="animate-spin" /> : <Sparkles />}
+                    {runningTask ? "Working" : "Run"}
+                  </Button>
+                </form>
+                {taskResult ? (
+                  taskResult.error ? (
+                    <p
+                      role="alert"
+                      className="mt-3 rounded-xl bg-rose-400/10 p-3 text-xs text-rose-200"
+                    >
+                      {taskResult.error}
+                    </p>
+                  ) : (
+                    <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3">
+                      {taskResult.synthesis ? (
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed">
+                          {taskResult.synthesis}
+                        </p>
+                      ) : null}
+                      {taskResult.results?.length ? (
+                        <ul className="mt-3 space-y-1.5 border-t border-white/10 pt-2">
+                          {taskResult.results.map((step) => (
+                            <li key={step.title} className="flex items-start gap-2 text-[10px]">
+                              <span
+                                className={
+                                  step.status === "success" ? "text-emerald-300" : "text-rose-300"
+                                }
+                              >
+                                {step.status === "success" ? "✓" : "!"}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="font-medium">{step.title}</span>
+                                <span className="block whitespace-pre-wrap text-muted-foreground">
+                                  {step.output}
+                                </span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  )
+                ) : null}
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted-foreground">
+                  <span>
+                    Success rate · 7d:{" "}
                     {summary.executions.successRate7d === null
-                      ? "No executed actions yet"
-                      : "Measured from completed and failed actions"}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {summary.executions.actions7d.toLocaleString()} action executions ·{" "}
-                    {summary.executions.tokens7d.toLocaleString()} tokens used
-                  </p>
+                      ? "—"
+                      : `${summary.executions.successRate7d}%`}
+                  </span>
+                  <span>{summary.executions.tokens7d.toLocaleString()} tokens used</span>
+                  <Link to="/analytics" className="text-cyan-200 hover:text-cyan-100">
+                    Activity <ArrowRight className="ml-1 inline h-3 w-3" />
+                  </Link>
                 </div>
               </GlassCard>
 
-              <GlassCard hover={false} className="p-5">
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-base font-semibold">Execution activity</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      From the action executor and token ledger
-                    </p>
+              <GlassCard hover={false} className="p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-violet-200" />
+                    <h2 className="text-sm font-semibold">Approvals</h2>
                   </div>
-                  <Clock3 className="h-5 w-5 text-cyan-200" aria-hidden />
+                  <span className="rounded-full bg-violet-400/10 px-2.5 py-1 text-[10px] text-violet-200">
+                    {summary.pendingApprovalsCount} waiting
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
-                    <p className="text-xs text-muted-foreground">Last 24 hours</p>
-                    <p className="mt-1 font-display text-2xl font-semibold tabular-nums">
-                      {summary.executions.actions24h.toLocaleString()}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      actions · {summary.executions.tokens24h.toLocaleString()} tokens
-                    </p>
+                {summary.pendingApprovals.length ? (
+                  <div className="space-y-2">
+                    {summary.pendingApprovals.slice(0, 2).map((action) => (
+                      <ActionCard key={action.id} action={action} onUpdate={updateApproval} />
+                    ))}
+                    {summary.pendingApprovalsCount > 2 ? (
+                      <p className="text-center text-[10px] text-muted-foreground">
+                        +{summary.pendingApprovalsCount - 2} more approval(s)
+                      </p>
+                    ) : null}
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/[0.035] p-4">
-                    <p className="text-xs text-muted-foreground">Last 7 days</p>
-                    <p className="mt-1 font-display text-2xl font-semibold tabular-nums">
-                      {summary.executions.actions7d.toLocaleString()}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      actions · {summary.executions.tokens7d.toLocaleString()} tokens
-                    </p>
+                ) : (
+                  <div className="flex min-h-20 items-center gap-2 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.04] px-3 text-xs text-muted-foreground">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+                    No external actions need your review.
                   </div>
-                </div>
+                )}
               </GlassCard>
             </div>
 
-            <div className="mb-6 grid gap-3 lg:grid-cols-2">
-              <GlassCard hover={false} className="p-5">
-                <div className="mb-4 flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-base font-semibold">Connected sources</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Connection health and most recent sync state
-                    </p>
-                  </div>
-                  <Link to="/connectors" aria-label="Manage connected sources">
-                    <ArrowRight className="h-4 w-4 text-muted-foreground" />
+            <div className="mt-3 grid gap-2.5 md:grid-cols-[1.2fr_0.8fr]">
+              <GlassCard hover={false} className="p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="flex items-center gap-2 text-xs font-semibold">
+                    <Activity className="h-4 w-4 text-cyan-200" /> Sources
+                  </h2>
+                  <Link to="/connectors" className="text-[10px] text-cyan-200 hover:text-cyan-100">
+                    Manage <ArrowRight className="ml-1 inline h-3 w-3" />
                   </Link>
                 </div>
-                {sources?.items.length ? (
-                  <ul className="space-y-2">
-                    {sources.items.slice(0, 5).map((source) => (
+                {summary.sources.items.length ? (
+                  <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    {summary.sources.items.slice(0, 4).map((source) => (
                       <li
                         key={source.id}
-                        className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.035] px-3 py-2.5"
+                        className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-white/[0.035] px-2.5 py-2"
                       >
-                        <div className="min-w-0">
-                          <span className="block truncate text-sm" title={source.detail}>
-                            {source.name}
-                          </span>
-                          <span className="block truncate text-[10px] text-muted-foreground">
-                            {source.detail}
-                            {source.checkedAt ? ` · checked ${relativeTime(source.checkedAt)}` : ""}
-                          </span>
-                        </div>
+                        <span className="truncate text-[11px]" title={source.detail}>
+                          {source.name}
+                        </span>
                         <span
                           className={cn(
-                            "shrink-0 rounded-full px-2 py-1 text-[10px] capitalize",
+                            "shrink-0 rounded-full px-2 py-0.5 text-[9px] capitalize",
                             source.state === "live"
                               ? "bg-emerald-400/10 text-emerald-300"
-                              : source.state === "delayed"
-                                ? "bg-amber-400/10 text-amber-200"
-                                : "bg-rose-400/10 text-rose-300",
+                              : "bg-amber-400/10 text-amber-200",
                           )}
                         >
                           {source.state}
@@ -443,186 +470,50 @@ function OverviewPage() {
                     ))}
                   </ul>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-white/15 p-4 text-sm text-muted-foreground">
-                    No sources connected yet. Connect a data source to give ADUF live business
-                    context.
-                  </div>
+                  <p className="mt-2 rounded-lg border border-dashed border-white/15 p-3 text-[11px] text-muted-foreground">
+                    No sources connected yet.
+                  </p>
                 )}
-                {sources && sources.items.length > 5 ? (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    +{sources.items.length - 5} more connected
-                  </p>
-                ) : null}
               </GlassCard>
 
-              <GlassCard hover={false} className="p-5">
-                <div className="mb-4 flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-base font-semibold">Business memory</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Indexed workspace records and Cognee setup
-                    </p>
-                  </div>
-                  <Database className="h-5 w-5 text-violet-200" aria-hidden />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    ["Business records", summary.memory.businessRecords],
-                    ["Imported memories", summary.memory.importedMemories],
-                    ["Documents", summary.memory.documents],
-                  ].map(([label, count]) => (
-                    <div key={label} className="rounded-xl bg-white/[0.035] p-3">
-                      <p className="font-display text-xl font-semibold tabular-nums">{count}</p>
-                      <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{label}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 px-3 py-2.5">
-                  <span className="flex items-center gap-2 text-xs">
-                    <span
-                      className={cn(
-                        "h-2 w-2 rounded-full",
-                        summary.memory.cogneeConfigured ? "bg-emerald-400" : "bg-amber-300",
-                      )}
-                    />
-                    Cognee {summary.memory.cogneeConfigured ? "configured" : "not configured"}
-                  </span>
-                  <Link
-                    to="/memory"
-                    className="flex items-center gap-1 text-xs text-cyan-200 hover:text-cyan-100"
-                  >
-                    Open memory <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <p
-                    className={cn(
-                      "text-[11px]",
-                      summary.memory.cogneeLastSync?.status === "error"
-                        ? "text-rose-200"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {summary.memory.cogneeLastSync
-                      ? `${summary.memory.cogneeLastSync.detail} · ${relativeTime(summary.memory.cogneeLastSync.createdAt)}`
-                      : "No Cognee sync has been recorded yet."}
+              <GlassCard hover={false} className="flex items-center justify-between gap-3 p-3.5">
+                <div>
+                  <h2 className="flex items-center gap-2 text-xs font-semibold">
+                    <Database className="h-4 w-4 text-violet-200" /> Business memory
+                  </h2>
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    {summary.memory.businessRecords} records · {summary.memory.importedMemories}{" "}
+                    memories · {summary.memory.documents} docs
                   </p>
-                  {summary.memory.cogneeConfigured ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={syncingCognee || Boolean(user?.demo)}
-                      onClick={() => void syncCognee()}
-                    >
-                      <RefreshCw className={cn(syncingCognee && "animate-spin")} />
-                      {syncingCognee ? "Syncing" : "Sync now"}
-                    </Button>
-                  ) : null}
+                  <p className="mt-1 text-[10px] text-muted-foreground">
+                    Cognee {summary.memory.cogneeConfigured ? "ready" : "not configured"}
+                  </p>
                 </div>
-                {cogneeSyncError ? (
-                  <p role="alert" className="mt-2 text-xs text-rose-200">
-                    {cogneeSyncError}
-                  </p>
-                ) : null}
-                {!summary.memory.cogneeConfigured ? (
-                  <p className="mt-2 text-[10px] text-muted-foreground">
-                    Configure COGNEE_BASE_URL and COGNEE_API_KEY in the server environment to enable
-                    graph sync.
-                  </p>
-                ) : null}
-                <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-                  Cognee node totals aren’t exposed by the current integration; these are
-                  source-record counts, not graph-node estimates.
-                </p>
+                <Link to="/memory" aria-label="Open business memory">
+                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                </Link>
               </GlassCard>
             </div>
 
-            <GlassCard hover={false} className="mb-6 p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-violet-400/10 text-violet-200">
-                    <ShieldCheck className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h2 className="font-display text-base font-semibold">Pending approvals</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      External, financial and messaging actions wait for your review.
-                    </p>
-                  </div>
-                </div>
-                <span className="rounded-full bg-violet-400/10 px-3 py-1 text-xs text-violet-200">
-                  {summary.pendingApprovalsCount} waiting
-                </span>
-              </div>
-              {summary.pendingApprovalsCount ? (
-                <div className="grid gap-3 xl:grid-cols-2">
-                  {summary.pendingApprovals.map((action) => (
-                    <ActionCard key={action.id} action={action} onUpdate={updateApproval} />
-                  ))}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-400/15 bg-emerald-400/[0.04] p-4 text-sm text-muted-foreground">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
-                  No external actions are waiting for approval.
-                </div>
-              )}
-            </GlassCard>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Link to="/automations" className="block">
-                <GlassCard hover className="flex min-h-28 items-center gap-3 p-4">
-                  <Layers3 className="h-5 w-5 shrink-0 text-violet-200" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">Automation grid</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Manage your live workflows</p>
-                  </div>
-                  <ArrowRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
-                </GlassCard>
-              </Link>
-              <Link to="/connectors" className="block">
-                <GlassCard hover className="flex min-h-28 items-center gap-3 p-4">
-                  <Activity className="h-5 w-5 shrink-0 text-cyan-200" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">Source health</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Reconnect or sync a source</p>
-                  </div>
-                  <ArrowRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
-                </GlassCard>
-              </Link>
-              <Link to="/analytics" className="block">
-                <GlassCard hover className="flex min-h-28 items-center gap-3 p-4">
-                  <Zap className="h-5 w-5 shrink-0 text-emerald-200" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">Business analytics</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Explore sales and activity</p>
-                  </div>
-                  <ArrowRight className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
-                </GlassCard>
-              </Link>
-            </div>
-            <footer className="mt-5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+            <footer className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
               <span className="flex items-center gap-1.5">
-                {summary.workflows.errors || summary.sources.health.broken ? (
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
-                )}
-                Live counts from your workspace
+                <Clock3 className="h-3 w-3" />
+                Updated {relativeTime(summary.generatedAt)}
+                {apiHealth?.time ? ` · API ${relativeTime(apiHealth.time)}` : ""}
               </span>
               <span>
-                Updated {relativeTime(summary.generatedAt)}
-                {apiHealth?.time ? ` · API checked ${relativeTime(apiHealth.time)}` : ""}
+                {summary.workflows.errors || summary.sources.health.broken
+                  ? "Some items need attention"
+                  : "All key systems are healthy"}
               </span>
             </footer>
           </>
         ) : loading ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Loading overview">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4" aria-label="Loading overview">
             {Array.from({ length: 8 }, (_, index) => (
-              <GlassCard
-                key={index}
-                hover={false}
-                className="h-36 animate-pulse bg-white/[0.025]"
-              />
+              <GlassCard key={index} hover={false} className="h-24 animate-pulse bg-white/[0.025]">
+                <span className="sr-only">Loading</span>
+              </GlassCard>
             ))}
           </div>
         ) : null}

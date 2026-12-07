@@ -1,4 +1,7 @@
 {
   "installCommand": "npm ci --no-audit --no-fund",
-  "crons": [{ "path": "/api/cron/daily", "schedule": "0 6 * * *" }]
+  "crons": [
+    { "path": "/api/cron/daily", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/schedule", "schedule": "0 * * * *" }
+  ]
 }

@@ -479,6 +479,7 @@ export interface ScheduleEvent {
   id: string;
   title: string;
   day: Weekday;
+  eventDate: string; // calendar date in YYYY-MM-DD format
   startTime: string; // 24h "HH:MM"
   endTime: string; // 24h "HH:MM"
   category: ScheduleCategory;

@@ -4,6 +4,7 @@ import { adsOperatorSkill } from "./skill-ads-operator";
 import { businessAnalystSkill } from "./skill-business-analyst";
 import { competitorSpySkill } from "./skill-competitor-spy";
 import { dropshipSkill } from "./skill-dropship";
+import { growthOperatorSkill } from "./skill-growth-operator";
 import { n8nEngineerSkill } from "./skill-n8n-engineer";
 import { composioHubConnector } from "@/connectors/composio-hub";
 import { playbooksSkill } from "@/playbooks";
@@ -16,6 +17,7 @@ export function ensureSkillsRegistered(): void {
   registered = true;
   for (const m of [
     businessAnalystSkill,
+    growthOperatorSkill,
     competitorSpySkill,
     dropshipSkill,
     adsOperatorSkill,

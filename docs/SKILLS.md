@@ -6,6 +6,7 @@ Layout (modules inside the one app, nothing moved):
 src/core/                     barrel re-exporting the existing backend (lib/server) for skills to use
 src/skills/                   framework: types.ts, registry.ts, index.ts
   skill-business-analyst/     pandas in E2B + cognee graph   (working; needs E2B_API_KEY / COGNEE_*)
+  skill-growth-operator/      owner-scoped lead/sales/deal funnel snapshot (working; no extra keys)
   skill-competitor-spy/       firecrawl + apify              (working; needs FIRECRAWL_API_KEY / APIFY_TOKEN; lightpanda not wired)
   skill-dropship/             medusa + dropshipping logic    (working; engine needs no keys, store tools need MEDUSA_*)
   skill-ads-operator/         Meta Marketing API, read-only  (working; needs a Meta connection or META_ADS_ACCESS_TOKEN)
@@ -87,6 +88,29 @@ never judges on fewer than 3 sales; budget suggestions capped at 20%). The owner
 records the decision with the existing `change_ad_budget` action. Enabling writes would need the `ads_management` scope and
 a policy decision, so it was left out.
 
+## Growth Operator (skill-growth-operator)
+
+`growth_operator_funnel_snapshot` reads only non-identifying lead, sale and deal fields from the signed-in owner's
+`business_records`. It reports channel-level counts and sales totals, weighted deal pipeline by currency, and deal stages.
+It explicitly warns that lead and sale channels are not person-level attribution, so those aggregates must not be presented
+as measured conversion rates. The tool is read-only and needs no third-party service or extra environment variables.
+
+## Assignment execution
+
+The Overview page's assignment form invokes the authenticated `/api/tasks/run` endpoint. Plans are checked for valid,
+acyclic dependencies and are executed in topological waves: independent steps run together, while dependent steps wait
+for their prerequisites and are skipped if a prerequisite fails. Code-running steps still require the configured E2B
+sandbox; other work is performed by model-backed sub-agents and summarized in the page.
+
+## Schedule reminders
+
+Schedule entries carry an explicit local date and expire after their end time. The signed-in owner can delete an entry
+from the Schedule page at any time. Reminder stages are sent at 24 hours, 6 hours and 1 hour before start, with quiet
+hours and the owner's selected email/Telegram channel respected; each stage is deduplicated and also appears in the
+in-app Notifications feed. Chat turns check for due reminders as they finish, and `/api/cron/schedule` does hourly delivery
+and expiry cleanup. Apply migration `035_schedule_deadlines_and_reminders.sql`; old ownerless rows need an administrator
+to assign their `user_id` before users can access them.
+
 ## Playbooks and sub-agents
 
 `playbook_read` loads one of 14 method guides copied unmodified from obra/superpowers and addyosmani/agent-skills (MIT,
@@ -101,7 +125,6 @@ other call. The parent is told to treat helper output as unverified claims.
 ## Tests
 
 `node tools/run-skill-tests.mjs` runs all suites (no keys or network needed; the database, model and services are stubbed).
-
 
 ## Supplier orders page
 
@@ -141,4 +164,5 @@ Add your LIVE webhook URL in Paystack: `https://<your-site>/api/billing/paystack
 live server and the reverse. The Admin security checks now show whether Paystack is on a test or live key.
 
 ## Monitoring, Azure and browser tests
+
 See `docs/MONITORING.md` (Sentry, Datadog), `docs/AZURE.md` (hosting + Azure OpenAI) and `docs/TESTING.md` (Playwright, BrowserStack, Polypane). Login stays on Supabase Auth.
