@@ -11,10 +11,11 @@
 
 export type N8nMethod = "inject" | "composio-node";
 
-/** Which method to use. Hosted n8n (ADUF controls it) can have credentials created for the user and linked
- *  automatically (Method 1). Anything else gets credential-less workflows (Method 2). */
-export function chooseN8nMethod(env: Record<string, string | undefined> = process.env): N8nMethod {
-  return env["N8N_HOSTED"] === "true" ? "inject" : "composio-node";
+/** This app currently connects to customer-owned n8n instances. Always use the ADUF relay there; never
+ *  inject Composio credentials into a server the customer can inspect. Re-enable injection only after an
+ *  isolated ADUF-hosted n8n runtime is implemented and the client routes to that runtime. */
+export function chooseN8nMethod(_env: Record<string, string | undefined> = process.env): N8nMethod {
+  return "composio-node";
 }
 
 export interface ComposioAction {
