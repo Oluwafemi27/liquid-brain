@@ -1,0 +1,15 @@
+{
+  "name": "liquid-brain-azure-functions",
+  "private": true,
+  "type": "module",
+  "main": "azure/functions/index.mjs",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "func start"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.17.1"
+  }
+}

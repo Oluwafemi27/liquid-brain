@@ -1,34 +1,78 @@
-# Hosting the backend on Azure
+# Hosting on Azure Functions (Flex Consumption)
 
-Supabase (database + login) stays where it is. Azure runs the ADUF server (the part Vercel runs today) and, optionally, the AI model.
-The repo ships a `Dockerfile`, `.github/workflows/deploy-azure.yml` and `.github/workflows/daily-cron.yml`.
-**These files were not run against a real Azure account** (I can't reach one); the Docker build itself (node-server preset) was
-built and the server answered `/api/health` locally. Expect to fix small things on first deploy.
+Supabase remains the database, authentication provider, and file store. Azure hosts the ADUF web server as a Node.js 22 Azure Function App on **Flex Consumption**. This replaces the previous Azure Container Apps + Azure Container Registry path with a code package; Docker and ACR are not part of this deployment.
 
-## One-time setup (Azure Container Apps, covered by student credit)
-1. Azure Portal > create a **Resource group** (e.g. `aduf-rg`).
-2. Create a **Container Registry** (Basic tier) and a **Container Apps environment + app** (`aduf`), ingress **external**, target port **8080**.
-3. Create a service principal for GitHub: `az ad sp create-for-rbac --name aduf-deploy --role contributor --scopes /subscriptions/<id>/resourceGroups/aduf-rg --json-auth`
-   and save the JSON as GitHub secret `AZURE_CREDENTIALS`.
-4. Let the container app pull from your registry (once): `az acr update -n <registry> --admin-enabled true` then
-   `az containerapp registry set -n aduf -g <group> --server <registry>.azurecr.io --username <registry> --password "$(az acr credential show -n <registry> --query 'passwords[0].value' -o tsv)"`.
-   Until a real image is deployed the app shows `{"error":"App port is not ready"}`: that is Azure's placeholder image listening on port 80.
-5. GitHub repo secrets: `ACR_NAME`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and (optional) `VITE_SENTRY_DSN`, `VITE_DD_APPLICATION_ID`, `VITE_DD_CLIENT_TOKEN`, `APP_URL`, `CRON_SECRET`.
-   Repo variables: `AZURE_RESOURCE_GROUP`, `AZURE_CONTAINER_APP`, `VITE_DD_SITE`, and (optional) `MIN_REPLICAS`, `MAX_REPLICAS`, `HTTP_CONCURRENCY` for scaling (defaults: 2, 10 and 50).
-6. In the Container App, add **secrets/env vars** for everything in `.env.example` that has no `VITE_` prefix (Supabase service key, shared Redis settings such as `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` or `REDIS_URL`, `CRON_SECRET`, `PAYSTACK_SECRET_KEY`, `COMPOSIO_API_KEY`, `APP_URL`, `SENTRY_DSN`, `DD_API_KEY`...). Use "secret" type for keys.
-7. Push to `main`: the workflow builds the image in Azure, rolls it out, and the container health check hits `/api/health`.
-8. Point the Paystack webhook and Supabase auth redirect URLs at the new address.
+The app is wrapped by one catch-all HTTP-triggered Function, so page rendering, server functions, webhooks, and `/api/*` routes stay on the same origin. Nitro's Cloudflare-compatible Fetch output is invoked by the Azure Node.js Functions v4 worker, and the adapter serves the generated public assets from the same package.
 
-## Scheduled jobs
-Vercel Cron doesn't exist on Azure. `daily-cron.yml` calls `/api/cron/daily` every day at 06:00 UTC using `APP_URL` + `CRON_SECRET`. Remove `vercel.json`'s cron if you stop using Vercel.
+## Cost behavior
 
-## Azure OpenAI (optional AI provider)
-1. Create an **Azure OpenAI / AI Foundry** resource and **deploy a model**; note the deployment name.
-2. Set `AZURE_OPENAI_ENDPOINT` (e.g. `https://my-resource.openai.azure.com`) and `AZURE_OPENAI_DEPLOYMENT` on the server.
-3. Open Settings: "Azure OpenAI" now appears in the model list. Paste the resource key there (stored encrypted like the others).
-Uses Azure's v1 chat API with the `api-key` header. Student credit is limited, so watch spend in Azure Cost Management.
+Flex Consumption defaults to **zero always-ready instances** and scales HTTP work from zero. There is no idle container replica or registry image to keep paying for. That does not guarantee a $0 Azure bill: the Function App needs a general-purpose storage account, and storage transactions, monitoring/log ingestion, networking, and executions can incur charges. Azure's published Flex Consumption free grant is 250,000 executions and 100,000 GB-seconds per month on qualifying paid Consumption subscriptions; do not assume the grant applies to an Azure for Students subscription. Check Cost Management and set a budget alert.
 
-## Other Azure services worth adding later (not built)
-- **Key Vault**: keep secrets out of Container App settings. - **Application Insights**: overlaps with Datadog; skip unless you want Azure-native logs.
-- **Blob Storage**: for large uploads/exports. - **Container Apps scale rules**: min replicas 1 avoids cold starts.
-I kept these out because each adds cost/setup and ADUF doesn't need them yet.
+The runbook caps the app at three on-demand instances as a conservative starting point. You can lower that cap for credit protection or raise it after testing. A zero always-ready count means cold starts are expected.
+
+## Create the Function App once
+
+Use Azure Cloud Shell or a machine with a current Azure CLI. Choose a region supported by Flex Consumption and keep the Function App and its Storage account in that region. These commands create resources but do not remove the existing Container App or registry.
+
+```bash
+az login
+az account show --output table
+az functionapp list-flexconsumption-locations --query "sort_by(@, &name)[].name" -o table
+
+RESOURCE_GROUP="<your-resource-group>"
+LOCATION="<supported-region>"
+STORAGE_NAME="<globally-unique-lowercase-storage-name>"
+FUNCTION_APP="<globally-unique-function-app-name>"
+
+# Reuse your existing resource group if appropriate; otherwise create one.
+az group create --name "$RESOURCE_GROUP" --location "$LOCATION"
+az storage account create \
+  --name "$STORAGE_NAME" \
+  --location "$LOCATION" \
+  --resource-group "$RESOURCE_GROUP" \
+  --sku Standard_LRS \
+  --allow-blob-public-access false
+
+az functionapp create \
+  --resource-group "$RESOURCE_GROUP" \
+  --name "$FUNCTION_APP" \
+  --storage-account "$STORAGE_NAME" \
+  --flexconsumption-location "$LOCATION" \
+  --runtime node \
+  --runtime-version 22 \
+  --instance-memory 2048
+
+# Keep on-demand scale bounded while still allowing scale-to-zero.
+az functionapp scale config set \
+  --resource-group "$RESOURCE_GROUP" \
+  --name "$FUNCTION_APP" \
+  --maximum-instance-count 3
+
+# Verify zero always-ready instances. If an HTTP always-ready setting exists, remove it.
+az functionapp scale config show --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" -o json
+# Only if the show output lists an HTTP always-ready setting:
+# az functionapp scale config always-ready delete --resource-group "$RESOURCE_GROUP" --name "$FUNCTION_APP" --setting-names http
+```
+
+Do not enable a Premium/Dedicated plan, add an always-ready instance, or use the Flex container-image option if the goal is to keep idle compute at zero and avoid ACR.
+
+## Configure app settings and GitHub
+
+1. In the Function App's **Settings → Environment variables**, copy the server-side values from your existing Container App. At minimum configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TOKEN_ENCRYPTION_KEY`, `APP_URL` (the new `https://<function-app>.azurewebsites.net` origin), and `CRON_SECRET`. Keep provider, payment, Composio, email, error reporting, and Redis secrets only if you use them. Do not add `VITE_` browser values as server secrets; those are build-time settings.
+2. Set `PURGE_TIMER=off`. The Functions worker can be recycled or scaled to zero, so a process-local interval is not a reliable scheduler; GitHub Actions already invokes the protected hourly and daily cleanup endpoints.
+3. In GitHub **Settings → Secrets and variables → Actions**, retain `AZURE_CREDENTIALS` (the service principal must have deployment rights on the Function App's resource group). Set repository variables `AZURE_FUNCTION_APP` and `AZURE_RESOURCE_GROUP`. Keep `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` secrets, plus optional `VITE_SENTRY_DSN`, `VITE_DD_APPLICATION_ID`, and `VITE_DD_CLIENT_TOKEN`; `VITE_DD_SITE` remains an optional variable. `ACR_NAME` is no longer needed.
+4. Push/merge the migration to `main`. `.github/workflows/deploy-azure.yml` builds the app, stages a code package, smoke-tests it, and deploys it to the Flex Consumption app. No Docker build or registry login occurs.
+5. In GitHub secrets, set `APP_URL` to the Function App origin and retain `CRON_SECRET`. The `daily-cron.yml` and `purge-files.yml` workflows call `/api/cron/daily` and `/api/cron/purge-files` on that origin.
+6. Test `https://<function-app>.azurewebsites.net/api/health`, sign-in, a chat request, file handling, and OAuth/webhook callbacks. Update Supabase Auth redirect URLs, Paystack webhook URLs, connector/provider callback URLs, and any custom DNS to the new origin.
+
+## Safe cutover and cleanup
+
+Keep the old Container App and ACR until the Function App passes the checks above and all callback URLs have been updated. Then, in Azure Portal → Resource Group, inspect and delete only the old Container App resources and the registry if you no longer need their images. Do not delete the resource group if it contains the new Function App, its Storage account, Supabase-related resources, or anything else you want to keep. No live Azure resources are deleted by the repository workflow.
+
+## Azure OpenAI (optional)
+
+If you use Azure OpenAI, set `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT` as Function App settings; the Azure OpenAI key is stored encrypted per account. Monitor that separate model resource closely because it can consume student credit independently of Functions.
+
+## Validation note
+
+The repository build and adapter smoke tests run in CI, but the deployment has not been exercised against your Azure subscription from this session. Verify the first deployment and app settings in Azure before removing the prior host.

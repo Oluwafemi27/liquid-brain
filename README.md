@@ -63,7 +63,7 @@ The interface is mobile-first and installable as a PWA, with a left sidebar on d
 | AI | Pluggable model providers, keys stored per user |
 | Integrations | OAuth, Composio, n8n, Paystack |
 | Monitoring | Sentry, Datadog RUM |
-| Hosting | Vercel or Azure Container Apps, the same code on both |
+| Hosting | Vercel or Azure Functions Flex Consumption, the same application code on both |
 | Tests | Node test scripts for the server logic, Playwright smoke tests at four screen sizes |
 
 ## Getting started
@@ -98,13 +98,16 @@ Everything else (Redis, Resend, Sentry, Datadog, Composio, Paystack, model provi
 |---|---|
 | `npm run dev` | Start the dev server |
 | `npm run build:node` | Production build for a Node server (`.output/`) |
+| `npm run build:azure-functions` | Build the Azure Functions-compatible server and browser assets |
+| `npm run package:azure-functions` | Stage a deployable Function App code package in `.azure-functions/` |
+| `npm run test:azure-functions` | Smoke-test the staged Functions SSR and static-asset adapter |
 | `npm test` | Run the server-logic test suites |
 | `npm run test:e2e` | Browser smoke tests (see [docs/TESTING.md](docs/TESTING.md)) |
 | `npm run lint` | ESLint |
 
 ## Deployment
 
-The same build runs on **Vercel** (serverless) or **Azure Container Apps** (containers, with autoscaling and a per-server AI load gate). The Azure path ships with a GitHub Actions workflow and a Dockerfile. Scheduled jobs (daily checks, hourly cleanup of expired files and demo sessions) run from GitHub Actions or Vercel Cron.
+The app runs on **Vercel** or **Azure Functions Flex Consumption**. The Azure workflow deploys a Node.js 22 code package directly to a Function App; it does not build Docker images or use Azure Container Registry. Flex Consumption can scale HTTP execution to zero when idle; storage, logging, and execution are still billable, so see [docs/AZURE.md](docs/AZURE.md) before migrating. Scheduled jobs (daily checks and hourly cleanup of expired files and demo sessions) run from GitHub Actions or Vercel Cron.
 
 - [docs/AZURE.md](docs/AZURE.md): deploy to Azure
 - [docs/SCALING.md](docs/SCALING.md): how it handles many users

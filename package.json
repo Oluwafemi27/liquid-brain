@@ -19,6 +19,9 @@
     "format": "prettier --write .",
     "check:permissions": "node tools/check-permissions.mjs",
     "build:node": "NITRO_PRESET=node-server vite build",
+    "build:azure-functions": "NITRO_PRESET=cloudflare-module vite build",
+    "package:azure-functions": "node tools/package-azure-functions.mjs",
+    "test:azure-functions": "node --test tests/azure-functions.test.mjs",
     "test": "node tools/run-skill-tests.mjs",
     "test:e2e": "playwright test",
     "test:browserstack": "browserstack-node-sdk playwright test --config=playwright.config.ts"

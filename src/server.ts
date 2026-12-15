@@ -14,8 +14,10 @@ const runtimeEnv = (): Record<string, string | undefined> =>
   typeof process !== "undefined" ? process.env : {};
 
 let jobsStarted = false;
-/** Long-running servers (the Azure container) clean up expired uploads on their own every 15 minutes. */
+/** Long-running non-Functions servers can clean up expired uploads on a process-local timer. */
 function startBackgroundJobs() {
+  const env = runtimeEnv();
+  if (env["FUNCTIONS_WORKER_RUNTIME"] || env["PURGE_TIMER"] === "off") return;
   if (jobsStarted) return;
   jobsStarted = true;
   void import("./lib/server/file-retention")

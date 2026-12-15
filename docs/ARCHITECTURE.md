@@ -8,8 +8,8 @@
         v
  +--------------------------+      two front doors run the SAME code:
  |  FRONT DOOR / BALANCER   |      - Vercel (liquid-brain.vercel.app): serverless, no fixed servers
- |  Vercel  or  Azure       |      - Azure Container Apps (app "aduf"): containers
- |  Container Apps ingress  |
+ |  Vercel  or  Azure       |      - Azure Functions Flex Consumption: HTTP triggers scale to zero
+ |  Function HTTP entry     |
  +------------+-------------+
               |  spreads requests across copies
      +--------+--------+--------+
@@ -31,9 +31,7 @@
 
 ## How many servers do you have?
 - **Vercel** (liquid-brain.vercel.app): no fixed number. Vercel starts as many short-lived function copies as traffic needs and stops them when idle.
-- **Azure** (container app `aduf` in resource group `Aduf`): the number of containers is whatever its scale setting says. A new container app defaults to a single replica unless you set a range. Check yours:
-  `az containerapp show -n aduf -g Aduf --query "properties.template.scale"`
-  Set 2 to 10 with the command in `docs/SCALING.md`.
+- **Azure** (Functions Flex Consumption): HTTP requests start Node.js Function instances on demand, and the app can scale back to zero when idle. Check the app's maximum instance count and always-ready configuration with `az functionapp scale config show --name <app> --resource-group <group>`.
 - **Database**: one Supabase Postgres primary. Supabase adds the other parts (Auth, Storage, Realtime) as separate services.
 - **Optional extras**: Redis (1 small server), ClamAV (1 small container).
 
@@ -52,10 +50,10 @@
 2. The server downloads it and **scans it first**: built-in checks (programs in disguise, macros, PDF scripts, zip bombs, password-locked or path-trick archives, scripts in web files), then ClamAV if configured, then a VirusTotal fingerprint lookup if configured. A blocked file is deleted at once and nothing is read from it. If ClamAV is configured but unreachable, the file is refused rather than let through unscanned.
 3. It is read (text extracted, picture described, speech transcribed) and the result is saved with the conversation. This is what the AI uses.
 4. **Audio and any file of 8 MB or more are deleted immediately** after reading. Videos were never stored. Smaller documents and images keep their original for at most **23 hours** (so a slightly late cleanup still stays under 24) so you can open them again, then they are deleted. Failed or abandoned uploads are deleted within the hour.
-5. Cleanup runs three ways, so it can't be missed: every 15 minutes inside the Azure container, hourly from a GitHub Actions schedule (`.github/workflows/purge-files.yml`), and after uploads. Vercel's daily cron also runs it.
+5. Cleanup runs through hourly GitHub Actions (`.github/workflows/purge-files.yml`) and after uploads; the daily schedule also purges expired demos. The Azure Functions worker has no persistent timer because it can scale to zero. Vercel's daily cron runs cleanup too.
 
 What is kept: the text the AI learned from the file, with the conversation. If you want that text to expire too, set `ATTACHMENT_TEXT_RETENTION_HOURS`.
 
 ## Limits to know
-- Capacity ends where the smallest part ends: the AI provider's per-minute cap, Supabase's compute size and Realtime connection limit (200 on Free, 500 on Pro), and your replica maximum.
+- Capacity ends where the smallest part ends: the AI provider's per-minute cap, Supabase's compute size and Realtime connection limit (200 on Free, 500 on Pro), and the Function App's maximum instance count.
 - Redis only helps when you run more than one app copy, or want limits that survive restarts.

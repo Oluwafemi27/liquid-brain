@@ -173,7 +173,7 @@ export function maybePurge(everyMs = 10 * 60_000): void {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Starts the 15-minute purge timer on long-running servers (Azure container). Skipped on Vercel, where cron and upload-time purges do the job. */
+/** Starts the 15-minute purge timer on long-running servers. Skipped on serverless hosts, where cron and upload-time purges do the job. */
 export function startPurgeTimer(env = process.env): void {
   if (timer || env["VERCEL"] || env["PURGE_TIMER"] === "off") return;
   timer = setInterval(() => maybePurge(5 * 60_000), 15 * 60_000);
