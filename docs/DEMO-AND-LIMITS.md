@@ -7,8 +7,9 @@
   Admin → Plans → Demo mode (default `oluseyioke39@gmail.com`). The key stays on the server.
 - Blocked in demo: connectors (incl. Telegram), supplier orders, billing, model-key and n8n management, uploads of documents/attachments, transcription.
 - **24-hour clean-up, three layers:** expired demo tokens are rejected; every demo start purges expired demos;
-  a 15-minute timer inside the container and the hourly `purge-files` / daily cron workflows call
-  `purge_expired_demo_users`, which deletes the auth user (cascading) and workspace tables without a foreign key.
+  the hourly `purge-files` / daily cron workflows call `purge_expired_demo_users`, which deletes the auth user
+  (cascading) and workspace tables without a foreign key. These external schedules remain reliable when Azure
+  Functions workers scale to zero or restart.
 - Abuse controls (admin-editable): demos per address per hour, global daily credit cap, max live sessions (`DEMO_MAX_LIVE`, 300).
 
 ## Hit limits

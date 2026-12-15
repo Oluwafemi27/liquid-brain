@@ -16,7 +16,7 @@ as an issue in Sentry and as an error log in Datadog.
 
 ## Settings (where the app runs, not only Vercel)
 
-Server settings (Vercel > Environment Variables, or the Azure Container App secrets):
+Server settings (Vercel > Environment Variables, or the Azure Function App environment variables):
 `SENTRY_DSN`, `DD_API_KEY`, `DD_SITE`, and for this page `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT`, `DD_APP_KEY`.
 
 Browser settings are baked in at build time: on Vercel they apply on the next deploy; on Azure they are GitHub

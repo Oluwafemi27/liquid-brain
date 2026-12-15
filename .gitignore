@@ -1,5 +1,6 @@
 .output/
 .wrangler/
+.azure-functions/
 node_modules/
 
 .env

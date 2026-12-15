@@ -31,13 +31,8 @@
 - Run `supabase/migrations/027_file_retention.sql`. Set `CRON_SECRET` and the GitHub secrets `APP_URL` and `CRON_SECRET` so the hourly purge works.
 - **Honest limits:** the built-in checks catch common tricks, not every threat, and a PDF can hide scripts inside compressed streams. For real antivirus coverage turn on ClamAV. Scanning cannot see into password-protected archives, so those are refused.
 
-### Running ClamAV on Azure (recommended)
-```
-az containerapp create -n clamav -g Aduf --environment <your-container-apps-environment> \
-  --image clamav/clamav:stable --ingress internal --transport tcp --target-port 3310 --exposed-port 3310 \
-  --min-replicas 1 --max-replicas 1 --cpu 1.0 --memory 3.0Gi
-```
-Then set `CLAMAV_HOST=clamav` and `CLAMAV_PORT=3310` on the `aduf` app. It takes a few minutes to download signatures on first start. ClamAV needs about 2 to 3 GB of memory. It cannot be reached from Vercel, so if the app runs there, use VirusTotal or host ClamAV somewhere reachable.
+### Optional external ClamAV service
+Azure Functions does not host the ClamAV daemon in the Function App. If `CLAMAV_HOST` is configured, it must point to a separately operated ClamAV service reachable from the app; that service has its own hosting, networking, and cost requirements. This migration does not create an Azure Container App or configure private networking for ClamAV. To avoid adding container resources, leave ClamAV unset and use the built-in checks or the optional VirusTotal hash lookup.
 
 ## Known and accepted
 - **zod** has a published memory-exhaustion advisory (fixed only in zod 4, a major upgrade). Request-size limits and array caps reduce the exposure; plan the zod 4 upgrade.

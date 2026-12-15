@@ -1,5 +1,5 @@
-# Calls the daily housekeeping route once a day (Azure has no built-in cron).
-# Needs repo secrets APP_URL (e.g. https://aduf.xxxx.azurecontainerapps.io) and CRON_SECRET (same value as on the server).
+# Calls the daily housekeeping route once a day (Functions workers scale to zero; use an external schedule).
+# Needs repo secrets APP_URL (e.g. https://your-function-app.azurewebsites.net) and CRON_SECRET (same value as on the server).
 name: Daily housekeeping
 on:
   schedule:
