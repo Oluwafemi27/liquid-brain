@@ -3,7 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { composioConfigured, runTool } from "@/connectors/composio-hub/client";
 import { resolveDefaultModelKey } from "./model-keys";
 import { MODEL_PROVIDERS, callProviderChat } from "./model-providers";
-import { withBilling } from "./billing";
+import { EntitlementError, requirePaidFeature, withBilling } from "./billing";
 import { AI_TEXT_TOOL } from "@/lib/n8n-credentialless";
 
 /** The relay lets a workflow running in ANY n8n act for one ADUF user without credentials in n8n.
@@ -81,6 +81,16 @@ export type RelayResult =
 export async function runRelay(claims: RelayClaims, req: RelayRequest): Promise<RelayResult> {
   if (!claims.t.includes(req.tool))
     return { ok: false, status: 403, error: "This workflow isn't allowed to call that tool." };
+
+  try {
+    await requirePaidFeature(claims.u, "n8n");
+  } catch (e) {
+    return {
+      ok: false,
+      status: e instanceof EntitlementError ? 402 : 503,
+      error: e instanceof Error ? e.message : "A current paid n8n subscription is required.",
+    };
+  }
 
   if (req.tool === AI_TEXT_TOOL) {
     const instruction = String(req.arguments["instruction"] ?? "").slice(0, 2000);

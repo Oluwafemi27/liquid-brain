@@ -24,6 +24,7 @@ import {
 import { resolveN8nConnection } from "./n8n-connection";
 import { signRelayToken } from "./n8n-relay";
 import { safeFetch } from "@/lib/server/url-safety";
+import { EntitlementError, requirePaidFeature } from "./billing";
 
 export interface AppTokens {
   accessToken: string;
@@ -78,13 +79,14 @@ const appForType = (type: string) =>
 
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
-/** METHOD 1 (hosted n8n): makes an n8n credential for this user's connected app and remembers it.
- *  Replaces an older one for the same app. Returns the credential to put into workflow nodes. */
+/** Legacy credential creation for a future isolated ADUF-hosted runtime; disabled for customer-owned n8n. */
 export async function createN8nCredentialFromComposio(
   userId: string,
   appType: string,
   tokens: AppTokens,
 ): Promise<{ credentialId: string; name: string; type: string }> {
+  if (chooseN8nMethod() !== "inject")
+    throw new Error("Credential injection is disabled for customer-owned n8n instances.");
   const app = appType.toLowerCase();
   const spec = CREDENTIAL_SPECS[app];
   if (!spec) throw new Error(`ADUF doesn't know how to make an n8n credential for “${app}” yet.`);
@@ -122,8 +124,10 @@ export async function createN8nCredentialFromComposio(
   return { credentialId: created.id, name, type: spec.type };
 }
 
-/** Gets a fresh token from Composio (which refreshes it) and makes sure n8n holds it. */
+/** Legacy credential sync; disabled until an isolated ADUF-hosted runtime exists. */
 export async function syncN8nCredential(userId: string, app: string) {
+  if (chooseN8nMethod() !== "inject")
+    throw new Error("Credential injection is disabled for customer-owned n8n instances.");
   const t = await getConnectionTokens(userId, app);
   if (!t)
     throw new Error(
@@ -150,13 +154,13 @@ async function credentialFor(userId: string, app: string) {
   };
 }
 
-/** METHOD 1: fills every node's `credentials` with this user's n8n credential ids, creating (or
- *  refreshing) them from the user's Composio connections first. Nodes whose app isn't connected are
- *  reported in `missing` so ADUF can tell the user which app to connect. */
+/** Legacy workflow injection; disabled because the current n8n connection is customer-owned. */
 export async function injectCredentials(
   userId: string,
   workflow: Record<string, unknown>,
 ): Promise<{ workflow: Record<string, unknown>; missing: string[] }> {
+  if (chooseN8nMethod() !== "inject")
+    throw new Error("Credential injection is disabled for customer-owned n8n instances.");
   const missing = new Set<string>();
   const nodes = ((workflow["nodes"] as Record<string, unknown>[] | undefined) ?? []).map((n) => ({
     ...n,
@@ -197,9 +201,10 @@ export async function injectCredentials(
   return { workflow: { ...workflow, nodes }, missing: [...missing] };
 }
 
-/** Token refresh for Method 1. Composio keeps the real refresh token; this asks it for a fresh access
- *  token, makes a new n8n credential, and re-points this user's workflows at it. Call it on a schedule. */
+/** Legacy token refresh; disabled because the current n8n connection is customer-owned. */
 export async function refreshN8nCredential(userId: string, app: string): Promise<void> {
+  if (chooseN8nMethod() !== "inject")
+    throw new Error("Credential refresh is disabled for customer-owned n8n instances.");
   const db = getSupabaseAdmin();
   if (!db) return;
   const before = await credentialFor(userId, app);
@@ -227,28 +232,12 @@ export async function refreshN8nCredential(userId: string, app: string): Promise
   }
 }
 
-/** Refreshes every OAuth credential that expires soon. Hook this to the existing cron. */
-export async function refreshExpiringN8nCredentials(): Promise<{ refreshed: number }> {
-  if (!composioConfigured()) return { refreshed: 0 };
-  const db = getSupabaseAdmin();
-  if (!db) return { refreshed: 0 };
-  const cutoff = new Date(Date.now() + 15 * 60_000).toISOString();
-  const { data } = await db
-    .from("n8n_credentials")
-    .select("user_id, app")
-    .not("expires_at", "is", null)
-    .lt("expires_at", cutoff)
-    .limit(200);
-  let refreshed = 0;
-  for (const r of data ?? []) {
-    try {
-      await refreshN8nCredential(r["user_id"] as string, r["app"] as string);
-      refreshed++;
-    } catch (e) {
-      console.error("[n8n-composio] refresh failed", r["app"], e instanceof Error ? e.message : e);
-    }
-  }
-  return { refreshed };
+/** Legacy endpoint stays as an explicit no-op until an isolated ADUF-hosted n8n runtime exists. */
+export async function refreshExpiringN8nCredentials(): Promise<{
+  refreshed: number;
+  disabled: true;
+}> {
+  return { refreshed: 0, disabled: true };
 }
 
 /** { gmail: "ca_...", slack: "ca_..." } for this user's live Composio connections. */
@@ -346,6 +335,12 @@ export async function forwardTriggerEvent(event: Record<string, unknown>): Promi
   if (!route) return;
   // Never deliver an event to a different owner's workflow than the one that asked for the trigger.
   if (meta["user_id"] && String(meta["user_id"]) !== route["user_id"]) return;
+  try {
+    await requirePaidFeature(String(route["user_id"]), "n8n");
+  } catch (error) {
+    if (error instanceof EntitlementError) return;
+    throw error;
+  }
   await safeFetch(route["webhook_url"] as string, {
     method: "POST",
     headers: { "content-type": "application/json" },

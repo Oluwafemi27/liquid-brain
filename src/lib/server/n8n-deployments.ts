@@ -1,14 +1,10 @@
 import "@tanstack/react-start/server-only";
 import { getSupabaseAdmin } from "./supabase";
+import { requirePaidFeature } from "./billing";
 import { activateN8nWorkflow, deactivateN8nWorkflow, deployN8nWorkflow } from "./n8n-client";
 import { getDeployableTemplateJson } from "./n8n-templates";
 import { buildWorkflowFromBrief } from "./n8n-builder";
-import {
-  chooseN8nMethod,
-  injectCredentials,
-  registerTriggersForDeployment,
-  unregisterTriggersForDeployment,
-} from "./n8n-composio";
+import { registerTriggersForDeployment, unregisterTriggersForDeployment } from "./n8n-composio";
 
 export interface N8nDeployment {
   id: string;
@@ -73,6 +69,7 @@ export async function createSafeModeDeployment(
     generatedJson?: Record<string, unknown> | undefined;
   },
 ): Promise<N8nDeployment> {
+  await requirePaidFeature(userId, "n8n");
   const db = getSupabaseAdmin();
   if (!db) throw new Error("No backend configured.");
 
@@ -83,13 +80,6 @@ export async function createSafeModeDeployment(
     if (!deployable) throw new Error("Template not found.");
     workflowJson = deployable.workflowJson;
     builtFrom = "template";
-    if (chooseN8nMethod() === "inject") {
-      // Hosted n8n: link the owner's credentials so they never see a credential screen.
-      const linked = await injectCredentials(userId, workflowJson);
-      if (linked.missing.length)
-        throw new Error(`Connect ${linked.missing.join(", ")} first (Connectors), then try again.`);
-      workflowJson = linked.workflow;
-    }
   } else if (input.generatedJson) {
     workflowJson = input.generatedJson;
   } else if (input.buildBrief) {
@@ -139,6 +129,7 @@ export async function activateDeployment(
   userId: string,
   deploymentId: string,
 ): Promise<N8nDeployment> {
+  await requirePaidFeature(userId, "n8n");
   const db = getSupabaseAdmin();
   if (!db) throw new Error("No backend configured.");
   const { data: row } = await db

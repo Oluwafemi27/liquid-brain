@@ -421,6 +421,83 @@ export async function requireFeature(
   }
 }
 
+const PAID_PRO_PLAN_IDS = new Set(["growth", "scale"]);
+
+/** Pure paid-access predicate, including positive payment evidence from the subscription ledger. */
+export function isCurrentPaidN8nEntitlement(
+  subscription: Pick<
+    Entitlements["subscription"],
+    "planId" | "status" | "source" | "currentPeriodEnd"
+  >,
+  plan: Pick<Plan, "id" | "limits">,
+  payment: {
+    kind: string;
+    status: string;
+    planId: string | null;
+    amountMinor: number | string | null;
+    currency: string;
+  } | null,
+  now = Date.now(),
+): boolean {
+  const periodEnd = subscription.currentPeriodEnd
+    ? new Date(subscription.currentPeriodEnd).getTime()
+    : Number.NaN;
+  return (
+    PAID_PRO_PLAN_IDS.has(plan.id) &&
+    plan.id === subscription.planId &&
+    plan.limits.n8n &&
+    subscription.source === "paystack" &&
+    subscription.status === "active" &&
+    Number.isFinite(periodEnd) &&
+    periodEnd > now &&
+    payment?.kind === "subscription" &&
+    payment.status === "success" &&
+    payment.planId === plan.id &&
+    payment.currency === "NGN" &&
+    Number(payment.amountMinor) > 0
+  );
+}
+
+/** Throws unless the user has paid for an active Pro feature in the current subscription term. */
+export async function requirePaidFeature(userId: string, feature: "n8n"): Promise<void> {
+  const e = await getEntitlements(userId);
+  if (!e.plan.limits[feature]) {
+    throw new EntitlementError(
+      `Building n8n workflows isn't included in the ${e.plan.name} plan. Upgrade in Billing to use it.`,
+    );
+  }
+
+  const { data, error } = await requireDb()
+    .from("payments")
+    .select("kind, status, plan_id, amount_minor, currency")
+    .eq("user_id", userId)
+    .eq("kind", "subscription")
+    .eq("status", "success")
+    .not("paid_at", "is", null)
+    .order("paid_at", { ascending: false, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error)
+    throw new EntitlementError("We couldn't verify your subscription payment. Please try again.");
+
+  const row = data as Row | null;
+  const payment = row
+    ? {
+        kind: String(row["kind"] ?? ""),
+        status: String(row["status"] ?? ""),
+        planId: (row["plan_id"] as string | null) ?? null,
+        amountMinor: (row["amount_minor"] as number | string | null) ?? null,
+        currency: String(row["currency"] ?? ""),
+      }
+    : null;
+  if (!isCurrentPaidN8nEntitlement(e.subscription, e.plan, payment, Date.now())) {
+    throw new EntitlementError(
+      "A current paid Growth or Scale subscription with a successful, non-zero NGN subscription payment is required to use n8n workflows.",
+    );
+  }
+}
+
 /** Throws when adding one more would exceed the plan's cap. */
 export async function requireRoom(
   userId: string,

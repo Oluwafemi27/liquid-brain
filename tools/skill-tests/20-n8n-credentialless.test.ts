@@ -6,6 +6,8 @@ import {
   toExpressionLiteral,
 } from "@/lib/n8n-credentialless";
 import { signRelayToken, verifyRelayToken } from "@/lib/server/n8n-relay";
+import { isCurrentPaidN8nEntitlement } from "@/lib/server/billing";
+import { DEFAULT_LIMITS } from "@/lib/billing-types";
 
 const ok = (c: unknown, m: string) => {
   if (!c) {
@@ -17,7 +19,10 @@ const ok = (c: unknown, m: string) => {
 
 process.env["N8N_RELAY_SECRET"] = "test-secret";
 
-ok(chooseN8nMethod({ N8N_HOSTED: "true" }) === "inject", "hosted n8n uses auto-inject (Method 1)");
+ok(
+  chooseN8nMethod({ N8N_HOSTED: "true" }) === "composio-node",
+  "customer-owned n8n remains relay-only even if the legacy hosted flag is set",
+);
 ok(
   chooseN8nMethod({ N8N_HOSTED: "false" }) === "composio-node",
   "non-hosted uses Composio-as-node (Method 2)",
@@ -55,7 +60,12 @@ const wf = generateCredentiallessWorkflow(
     webhookPath: "aduf-test",
   },
 );
-const nodes = wf["nodes"] as Record<string, any>[];
+type TestNode = {
+  type?: string;
+  parameters?: Record<string, unknown>;
+  credentials?: Record<string, unknown>;
+};
+const nodes = wf["nodes"] as TestNode[];
 ok(
   nodes.length === 3 && nodes[0].type === "n8n-nodes-base.webhook",
   "webhook trigger plus one node per action",
@@ -65,7 +75,7 @@ ok(
   "actions are HTTP Request nodes only",
 );
 ok(credentialedNodeTypes(wf).length === 0, "relay workflow has no credentials at all");
-ok(nodes[1].parameters.url === "https://aduf.example/api/n8n-relay", "calls the ADUF relay");
+ok(nodes[1]?.parameters?.["url"] === "https://aduf.example/api/n8n-relay", "calls the ADUF relay");
 ok(
   !JSON.stringify(wf).includes("COMPOSIO_API_KEY") && !/x-api-key/i.test(JSON.stringify(wf)),
   "no Composio API key in the workflow",
@@ -76,22 +86,97 @@ ok(
 );
 ok(Object.keys(wf["connections"] as object).length === 2, "nodes are chained in order");
 
+const now = Date.now();
+const paidSubscription = {
+  planId: "growth",
+  status: "active" as const,
+  source: "paystack" as const,
+  currentPeriodEnd: new Date(now + 86_400_000).toISOString(),
+};
+const paidPlan = { id: "growth", limits: { ...DEFAULT_LIMITS, n8n: true } };
+const paidPayment = {
+  kind: "subscription",
+  status: "success",
+  planId: "growth",
+  amountMinor: 5000,
+  currency: "NGN",
+};
+ok(
+  isCurrentPaidN8nEntitlement(paidSubscription, paidPlan, paidPayment, now),
+  "Growth with a current positive Paystack payment is eligible",
+);
+ok(
+  isCurrentPaidN8nEntitlement(
+    { ...paidSubscription, planId: "scale" },
+    { ...paidPlan, id: "scale" },
+    { ...paidPayment, planId: "scale" },
+    now,
+  ),
+  "Scale with a current positive Paystack payment is eligible",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(
+    { ...paidSubscription, source: "trial", status: "trialing" },
+    paidPlan,
+    paidPayment,
+    now,
+  ),
+  "trial access cannot start n8n",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(
+    { ...paidSubscription, status: "past_due" },
+    paidPlan,
+    paidPayment,
+    now,
+  ),
+  "past-due subscriptions cannot run n8n",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(
+    { ...paidSubscription, currentPeriodEnd: new Date(now - 1).toISOString() },
+    paidPlan,
+    paidPayment,
+    now,
+  ),
+  "expired subscriptions cannot run n8n",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(paidSubscription, paidPlan, { ...paidPayment, amountMinor: 0 }, now),
+  "zero-value discounted checkouts do not count as paid",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(paidSubscription, paidPlan, { ...paidPayment, kind: "topup" }, now),
+  "a token top-up does not count as a subscription payment",
+);
+ok(
+  !isCurrentPaidN8nEntitlement(
+    paidSubscription,
+    { ...paidPlan, id: "starter" },
+    { ...paidPayment, planId: "starter" },
+    now,
+  ),
+  "non-Pro plans cannot start n8n even if misconfigured with the flag",
+);
+
 const direct = generateCredentiallessWorkflow(
   "user-1",
   "ca_s",
   [{ name: "Slack", tool: "SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL", params: { text: "hi" } }],
   { gateway: "composio-direct", appUrl: "https://aduf.example", relayToken: "TOKEN" },
 );
-const dn = (direct["nodes"] as Record<string, any>[])[1]!;
+const dn = (direct["nodes"] as TestNode[])[1]!;
+const directUrl = dn.parameters?.["url"];
 ok(
-  dn.parameters.url.startsWith("https://backend.composio.dev/api/v3/tools/execute/SLACK_"),
+  typeof directUrl === "string" &&
+    directUrl.startsWith("https://backend.composio.dev/api/v3/tools/execute/SLACK_"),
   "direct gateway calls Composio",
 );
 ok(
-  Object.keys(dn.credentials).join() === "httpHeaderAuth",
+  Object.keys(dn.credentials ?? {}).join() === "httpHeaderAuth",
   "direct gateway uses only the one Header Auth credential",
 );
-ok(JSON.stringify(dn.parameters.jsonBody).includes("ca_s"), "connectedAccountId is injected");
+ok(JSON.stringify(dn.parameters?.["jsonBody"]).includes("ca_s"), "connectedAccountId is injected");
 
 const tok = signRelayToken("user-1", ["GMAIL_SEND_EMAIL"]);
 ok(verifyRelayToken(tok)?.u === "user-1", "a signed token verifies");
